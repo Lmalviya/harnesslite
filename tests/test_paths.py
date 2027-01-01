@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 import pytest
+from helpers import link_folder
 
 from harnesslite.paths import ProjectPaths, check_start_dir
 
@@ -33,15 +34,6 @@ def link(path: Path, target: Path) -> None:
         path.symlink_to(target, target_is_directory=target.is_dir())
     except OSError:
         pytest.skip("links are not allowed here")
-
-
-def link_folder(path: Path, target: Path) -> None:
-    if os.name == "nt":  # junctions need no special rights
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(path))
-    else:
-        path.symlink_to(target)
 
 
 @pytest.mark.parametrize("name", HIDDEN_FILES)

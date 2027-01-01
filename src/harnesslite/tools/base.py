@@ -1,9 +1,18 @@
 """What all tools share."""
 
-from typing import Any, Protocol, Self
+from pathlib import Path
+from typing import Annotated, Any, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    WithJsonSchema,
+    model_validator,
+)
 
+from harnesslite.paths import ProjectPaths
 from harnesslite.types import ToolRequest, ToolResult, ToolSpec
 
 
@@ -25,6 +34,25 @@ class Tool(Protocol):
     def validate(self, args: object) -> PreparedCall:
         """Check the arguments without touching the disk."""
         ...
+
+
+def existing_path(paths: ProjectPaths, name: str) -> Path:
+    """Check the path again just before use, and return where it really leads."""
+    check = paths.check(name)
+    if check.status != "ok":
+        raise ToolError("The path changed after it was checked.")
+    if not check.real.exists():
+        raise ToolError(f"{name} does not exist.")
+    return check.real
+
+
+# An optional number, counted from 1. The explicit schema avoids a union of integer
+# and null, and the factory keeps a null default out of it.
+OptionalCount = Annotated[
+    int | None,
+    Field(default_factory=lambda: None, ge=1),
+    WithJsonSchema({"type": "integer", "minimum": 1}),
+]
 
 
 class Arguments(BaseModel):

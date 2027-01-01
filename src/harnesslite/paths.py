@@ -68,6 +68,9 @@ class ProjectPaths:
 
     def _parts_below_root(self, path: Path) -> Sequence[str]:
         # Folders above the project do not count, even if their names are hidden.
+        if path.is_relative_to(self._root):  # saves resolving every folder above
+            return path.relative_to(self._root).parts
+        # An absolute path can spell the project folder differently.
         for parent in reversed((path, *path.parents)):
             if parent.resolve() == self._root:
                 return path.relative_to(parent).parts

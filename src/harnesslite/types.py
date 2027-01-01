@@ -64,6 +64,8 @@ class Outcome:
 class Limits:
     read_lines: int = 2000
     read_bytes: int = 50 * 1024
+    list_depth: int = 2
+    list_entries: int = 300
 
 
 class ProviderError(Exception):
