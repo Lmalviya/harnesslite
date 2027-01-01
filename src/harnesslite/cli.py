@@ -5,16 +5,26 @@ import asyncio
 import io
 import os
 import sys
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import TextIO
 
-from harnesslite.config import Config, ConfigError, Flags, load
+from harnesslite.agent import Agent
+from harnesslite.config import Config, ConfigError, Flags, load, positive_int
+from harnesslite.executor import Executor
+from harnesslite.paths import ProjectPaths, check_start_dir
+from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
-from harnesslite.types import Message, ProviderError
+from harnesslite.tools import build_tools
+from harnesslite.types import Limits, ProviderError
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
+EXIT_TURN_LIMIT = 3
 EXIT_INTERRUPTED = 130
+
+BIDI_CONTROLS = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
 
 
 def open_provider(config: Config) -> Provider:
@@ -30,19 +40,42 @@ def run(
     key = env.get("HARNESSLITE_API_KEY", "").strip()
 
     def show(text: str, stream: TextIO) -> None:
-        print(text.replace(key, "[API key]") if key else text, file=stream)
+        text = text.replace(key, "[API key]") if key else text
+        print(_visible(text), file=stream)
 
     try:
-        config = load(Flags(args.api_url, args.model), env)
-        provider = make_provider(config)
-        response = asyncio.run(provider.complete([Message("user", args.prompt)]))
+        cwd = Path.cwd()
+        problem = check_start_dir(cwd, Path.home())
+    except (OSError, RuntimeError) as error:
+        show(f"Error: cannot check the current and home folders: {error}", sys.stderr)
+        return EXIT_FAILURE
+    if problem:
+        show(f"Error: harnesslite cannot start here. {problem}", sys.stderr)
+        return EXIT_FAILURE
+    try:
+        config = load(Flags(args.api_url, args.model, args.max_turns), env)
+        paths = ProjectPaths(cwd)
+        executor = Executor(
+            build_tools(paths, Limits()),
+            Permissions(paths),
+            notify=lambda text: show(text, sys.stderr),
+        )
+        agent = Agent(make_provider(config), executor, config.max_turns)
+        outcome = asyncio.run(agent.run(args.prompt))
     except (ConfigError, ProviderError) as error:
         show(f"Error: {error}", sys.stderr)
         return EXIT_FAILURE
     except KeyboardInterrupt:
         show("Interrupted.", sys.stderr)
         return EXIT_INTERRUPTED
-    show(response.text, sys.stdout)
+    if not outcome.finished:
+        if outcome.text:
+            show(outcome.text, sys.stdout)
+        show(f"Stopped: reached the limit of {config.max_turns} turns.", sys.stderr)
+        return EXIT_TURN_LIMIT
+    show(outcome.text, sys.stdout)
+    if outcome.cut_off:
+        show("Warning: the model reached its output limit mid-answer.", sys.stderr)
     return EXIT_OK
 
 
@@ -55,14 +88,35 @@ def main() -> None:
     sys.exit(run(sys.argv[1:], os.environ))
 
 
+def _visible(text: str) -> str:
+    """Show characters that could control the terminal or reverse text."""
+    return "".join(
+        ascii(char)[1:-1]
+        if (unicodedata.category(char) == "Cc" and char not in "\n\t")
+        or unicodedata.bidirectional(char) in BIDI_CONTROLS
+        else char
+        for char in text.replace("\r\n", "\n")
+    )
+
+
+def _turns(text: str) -> int:
+    try:
+        return positive_int(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harnesslite",
-        description="Ask a model a question.",
+        description="Ask a model about the project in this folder.",
         epilog="Set HARNESSLITE_API_KEY if the API needs a key.",
         allow_abbrev=False,
     )
     parser.add_argument("--api-url", help="API URL (or HARNESSLITE_API_URL)")
     parser.add_argument("--model", help="model name (or HARNESSLITE_MODEL)")
+    parser.add_argument(
+        "--max-turns", type=_turns, help="turn limit (or HARNESSLITE_MAX_TURNS)"
+    )
     parser.add_argument("-p", dest="prompt", metavar="PROMPT", required=True)
     return parser

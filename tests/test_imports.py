@@ -9,8 +9,16 @@ ALLOWED = {
     "__init__": set[str](),
     "types": set[str](),
     "config": {"types"},
+    "paths": set[str](),
     "provider": {"types"},
-    "cli": {"types", "config", "provider"},
+    "permissions": {"types", "paths"},
+    "tools": {"types", "paths", "tools"},
+    "executor": {"types", "permissions", "tools"},
+    "agent": {"types", "provider", "executor"},
+    "cli": {
+        *("types", "config", "paths", "provider", "permissions"),
+        *("tools", "executor", "agent"),
+    },
 }
 
 
@@ -29,8 +37,16 @@ def project_imports(source: str) -> set[str]:
 
 
 def test_modules_import_only_what_the_design_allows() -> None:
-    files = list(Path(harnesslite.__file__).parent.glob("**/*.py"))
-    assert {file.stem for file in files} == set(ALLOWED)
-    for file in files:
-        extra = project_imports(file.read_text(encoding="utf-8")) - ALLOWED[file.stem]
+    package = Path(harnesslite.__file__).parent
+    # A file in a subpackage follows the rules of that subpackage.
+    modules = {
+        file: file.relative_to(package).with_suffix("").parts[0]
+        for file in package.glob("**/*.py")
+    }
+    assert set(modules.values()) == set(ALLOWED)
+    for file, module in modules.items():
+        source = file.read_text(encoding="utf-8")
+        extra = project_imports(source) - ALLOWED[module]
         assert not extra, f"{file.name} may not import {extra}"
+        if module != "tools":
+            assert "harnesslite.tools." not in source, "import from tools itself"

@@ -1,0 +1,96 @@
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from harnesslite.executor import Executor
+from harnesslite.paths import ProjectPaths
+from harnesslite.permissions import Permissions
+from harnesslite.tools import PreparedCall
+from harnesslite.types import Decision, ToolCall, ToolRequest, ToolResult, ToolSpec
+
+
+class StubTool:
+    """Passes validation and records whether it ran."""
+
+    def __init__(self, path: str = "a.txt", bug: bool = False) -> None:
+        self.spec = ToolSpec("read_file", "", {})
+        self.request = ToolRequest("read_file", path)
+        self.bug = bug
+        self.ran = False
+
+    def validate(self, args: object) -> PreparedCall:
+        return self
+
+    async def run(self) -> ToolResult:
+        self.ran = True
+        if self.bug:
+            raise KeyError("internal detail")
+        return ToolResult("done")
+
+
+class AlwaysAsk(Permissions):
+    def decide(self, request: ToolRequest) -> Decision:
+        return Decision("ask")
+
+
+def execute(
+    tool: StubTool,
+    permissions: Permissions,
+    name: str = "read_file",
+    arguments: str = "{}",
+) -> tuple[ToolResult, list[str]]:
+    notices: list[str] = []
+    executor = Executor([tool], permissions, notices.append)
+    result = asyncio.run(executor.execute(ToolCall("1", name, arguments)))
+    return result, notices
+
+
+@pytest.fixture
+def permissions(tmp_path: Path) -> Permissions:
+    return Permissions(ProjectPaths(tmp_path))
+
+
+def test_allowed_call_runs(permissions: Permissions) -> None:
+    assert execute(StubTool(), permissions) == (ToolResult("done"), [])
+
+
+def test_denied_call_never_runs(permissions: Permissions) -> None:
+    tool = StubTool("\x1b[2J/.env")
+    result, notices = execute(tool, permissions)
+    assert not tool.ran
+    assert result == ToolResult("blocked by policy", is_error=True)
+    assert len(notices) == 1
+    assert "\\x1b[2J" in notices[0]
+    assert "\x1b" not in notices[0]
+
+
+def test_call_that_needs_approval_does_not_run(tmp_path: Path) -> None:
+    tool = StubTool()
+    result, notices = execute(tool, AlwaysAsk(ProjectPaths(tmp_path)))
+    assert not tool.ran
+    assert result.is_error
+    assert notices
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        ("read_file", "{broken", "not valid JSON"),
+        ("no_such_tool", "{}", "Available tools: read_file"),
+    ],
+)
+def test_bad_call(
+    permissions: Permissions, name: str, arguments: str, expected: str
+) -> None:
+    """C80"""
+    tool = StubTool()
+    result, _ = execute(tool, permissions, name, arguments)
+    assert result.is_error
+    assert expected in result.text
+    assert not tool.ran
+
+
+def test_bug_in_a_tool_becomes_a_result(permissions: Permissions) -> None:
+    result, _ = execute(StubTool(bug=True), permissions)
+    assert result == ToolResult("Error: the tool failed (KeyError).", is_error=True)

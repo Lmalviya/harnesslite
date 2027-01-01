@@ -1,0 +1,12 @@
+"""The tools the model can use."""
+
+from harnesslite.paths import ProjectPaths
+from harnesslite.tools.base import PreparedCall, Tool, ToolError
+from harnesslite.tools.files import ReadFile
+from harnesslite.types import Limits
+
+__all__ = ["PreparedCall", "Tool", "ToolError", "build_tools"]
+
+
+def build_tools(paths: ProjectPaths, limits: Limits) -> list[Tool]:
+    return [ReadFile(paths, limits)]
