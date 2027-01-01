@@ -6,11 +6,12 @@ import pytest
 from harnesslite.paths import ProjectPaths
 from harnesslite.permissions import READ_TOOLS, Permissions
 from harnesslite.tools import ToolError, build_tools
+from harnesslite.tools.files import ReadFile
 from harnesslite.types import Limits, ToolRequest
 
 
 def read(root: Path, **args: object) -> str:
-    (tool,) = build_tools(ProjectPaths(root), Limits())
+    tool = ReadFile(ProjectPaths(root), Limits())
     return asyncio.run(tool.validate({"path": "a.txt", **args}).run()).text
 
 
@@ -25,6 +26,9 @@ def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
         ("read_file", "a.txt", "allow"),
         ("read_file", ".env", "deny"),
         ("read_file", "../a.txt", "deny"),
+        ("list_directory", ".", "allow"),
+        ("list_directory", ".aws", "deny"),
+        ("list_directory", "..", "deny"),
         ("no_such_tool", "a.txt", "deny"),
     ],
 )

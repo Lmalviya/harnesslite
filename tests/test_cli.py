@@ -142,6 +142,26 @@ def test_hidden_file_is_blocked_and_the_run_continues(
     assert output.err == "Blocked read_file on '.env': blocked by policy\n"
 
 
+def test_lists_folders_without_a_prompt(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C32, C39, C44"""
+    (project / "src").mkdir()
+    (project / ".aws").mkdir()
+    calls = [
+        ToolCall(path, "list_directory", json.dumps({"path": path}))
+        for path in (".", ".aws", "..")
+    ]
+    provider = FakeProvider(calls, "Done.")
+    assert run(ARGS, {}, lambda config: provider) == 0
+    assert [message.text for message in provider.requests[1][-3:]] == [
+        "src/\n[Hidden items omitted: 1]",
+        "blocked by policy",
+        "blocked by policy: the path is outside the project",
+    ]
+    assert capsys.readouterr().err.count("Blocked list_directory") == 2
+
+
 @pytest.mark.parametrize(("flags", "turns"), [([], 50), (["--max-turns", "3"], 3)])
 def test_turn_limit(
     flags: list[str], turns: int, project: Path, capsys: pytest.CaptureFixture[str]

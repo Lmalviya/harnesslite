@@ -5,12 +5,18 @@ import codecs
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Annotated, BinaryIO
+from typing import BinaryIO
 
-from pydantic import Field, WithJsonSchema
+from pydantic import Field
 
 from harnesslite.paths import ProjectPaths
-from harnesslite.tools.base import Arguments, PreparedCall, ToolError
+from harnesslite.tools.base import (
+    Arguments,
+    OptionalCount,
+    PreparedCall,
+    ToolError,
+    existing_path,
+)
 from harnesslite.types import Limits, ToolRequest, ToolResult, ToolSpec
 
 PIECES_PER_PAUSE = 10_000
@@ -19,19 +25,9 @@ PIECES_PER_PAUSE = 10_000
 class ReadFileArguments(Arguments):
     path: str = Field(description="File path, relative to the project folder")
     start_line: int = Field(1, ge=1, description="First line to read, from 1")
-    # The explicit schema avoids a union of integer and null, and the factory keeps
-    # a null default out of it.
-    end_line: Annotated[
-        int | None,
-        Field(default_factory=lambda: None, ge=1),
-        WithJsonSchema(
-            {
-                "type": "integer",
-                "minimum": 1,
-                "description": "Last line to read, included. Omit to read to the end",
-            }
-        ),
-    ]
+    end_line: OptionalCount = Field(
+        description="Last line to read, included. Omit to read to the end"
+    )
 
 
 class ReadFile:
@@ -71,14 +67,10 @@ class _PreparedRead:
 
     def _real_path(self) -> Path:
         name = self.arguments.path
-        check = self.paths.check(name)
-        if check.status != "ok":
-            raise ToolError("The path changed after it was checked.")
-        if not check.real.exists():
-            raise ToolError(f"{name} does not exist.")
-        if not check.real.is_file():
+        path = existing_path(self.paths, name)
+        if not path.is_file():
             raise ToolError(f"{name} is not a file.")
-        return check.real
+        return path
 
     async def _read(self, file: BinaryIO) -> ToolResult:
         """Check the whole file, but keep only the lines to return in memory."""
