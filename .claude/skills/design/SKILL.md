@@ -32,6 +32,7 @@ Problem and spec criteria covered, approach, public interfaces, one example trac
 - No implementation code. Short interface signatures are fine.
 - Mark anything I did not decide as **(assumed)**.
 - Keep it as short as the topic allows.
+- Challenge my decisions. If one causes duplication or awkward code, say so and propose a change.
 
 ## Checks
 
