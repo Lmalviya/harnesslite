@@ -1,0 +1,22 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-sync",
+              "python",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/check_python.py"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
