@@ -9,7 +9,11 @@ from pathlib import Path
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     command = Path(sysconfig.get_path("scripts")) / "harnesslite"
     return subprocess.run(
-        [str(command), *args], capture_output=True, text=True, timeout=30
+        [str(command), *args],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
 
 
