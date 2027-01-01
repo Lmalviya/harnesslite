@@ -1,0 +1,19 @@
+[project]
+name = "harnesslite"
+version = "0.1.0.dev0"
+description = "A small coding agent for the terminal"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+harnesslite = "harnesslite.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["uv_build>=0.7.19,<0.8"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
