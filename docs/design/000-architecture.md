@@ -199,8 +199,8 @@ Commands run in bash as separate process trees that can be ended completely. At 
 - Environment variables: `HARNESSLITE_API_KEY`, `HARNESSLITE_API_URL`, `HARNESSLITE_MODEL`, `HARNESSLITE_MAX_TURNS`.
 - Flags: `--api-url`, `--model`, `--max-turns`, and `-p PROMPT` for one-shot mode. Interactive mode without a terminal is a usage error.
 - Config file: `%APPDATA%\harnesslite\config.toml` on Windows, otherwise `$XDG_CONFIG_HOME/harnesslite/config.toml`, falling back to `~/.config`. Unknown settings give a warning.
-- Pydantic validates the file's limits directly into `types.Limits`, so nothing is copied. Numbers in the file must be real numbers, not text. They must also be positive, except that retries may be 0 **(assumed)**.
-- Error messages name the setting and the problem but never show the value, in case a key was pasted into the wrong setting **(assumed)**.
+- Pydantic validates the file's limits directly into `types.Limits`, so nothing is copied. Numbers in the file must be real numbers, not text. They must also be positive, except that retries may be 0.
+- Error messages name the setting and the problem but never show the value, in case a key was pasted into the wrong setting.
 
 ## Error handling
 
