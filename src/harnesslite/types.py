@@ -1,18 +1,69 @@
 """Data passed between modules. No behavior."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict[str, Any]  # JSON schema
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # as the model wrote it, possibly not valid JSON
 
 
 @dataclass(frozen=True)
 class Message:
-    role: Literal["system", "user", "assistant"]
+    role: Literal["system", "user", "assistant", "tool"]
     text: str
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_call_id: str | None = None  # the call that a "tool" message answers
 
 
 @dataclass(frozen=True)
 class ModelResponse:
     text: str
+    tool_calls: tuple[ToolCall, ...] = ()
+    cut_off: bool = False  # the model reached its output limit
+
+
+@dataclass(frozen=True)
+class ToolRequest:
+    """What permissions needs to know about a call."""
+
+    tool: str
+    path: str
+
+
+@dataclass(frozen=True)
+class Decision:
+    kind: Literal["allow", "deny", "ask"]
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    text: str
+    is_error: bool = False
+
+
+@dataclass(frozen=True)
+class Outcome:
+    finished: bool  # False if the turn limit was reached
+    text: str = ""  # at the turn limit, the last text the model wrote
+    cut_off: bool = False
+
+
+@dataclass(frozen=True)
+class Limits:
+    read_lines: int = 2000
+    read_bytes: int = 50 * 1024
 
 
 class ProviderError(Exception):

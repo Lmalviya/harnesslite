@@ -3,7 +3,10 @@ name = "harnesslite"
 version = "0.1.0"
 description = "A small coding agent for the terminal"
 requires-python = ">=3.11"
-dependencies = ["httpx>=0.27"]
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.7",
+]
 
 [project.scripts]
 harnesslite = "harnesslite.cli:main"

@@ -1,12 +1,20 @@
 import io
+import json
 import sys
+from pathlib import Path
 
 import pytest
 
 from harnesslite import cli
 from harnesslite.cli import run
 from harnesslite.provider import FakeProvider
-from harnesslite.types import Message, ModelResponse, ProviderError
+from harnesslite.types import (
+    Message,
+    ModelResponse,
+    ProviderError,
+    ToolCall,
+    ToolSpec,
+)
 
 ARGS = ["--api-url", "http://test", "--model", "m", "-p", "Say hello"]
 KEY = "sk-secret"
@@ -17,7 +25,9 @@ def test_prints_answer(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(ARGS, {}, lambda config: provider) == 0
     output = capsys.readouterr()
     assert (output.out, output.err) == ("Hello!\n", "")
-    assert provider.requests == [[Message("user", "Say hello")]]
+    system, user = provider.requests[0]
+    assert system.role == "system"
+    assert user == Message("user", "Say hello")
 
 
 def test_request_failure(capsys: pytest.CaptureFixture[str]) -> None:
@@ -32,7 +42,10 @@ def test_missing_setting(capsys: pytest.CaptureFixture[str]) -> None:
     assert "HARNESSLITE_API_URL" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [[], [*ARGS, "--api-key", KEY], [*ARGS, "--nope"]])
+@pytest.mark.parametrize(
+    "argv",
+    [[], [*ARGS, "--api-key", KEY], [*ARGS, "--nope"], [*ARGS, "--max-turns", "0"]],
+)
 def test_usage_error(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
         run(argv, {})
@@ -51,7 +64,9 @@ def test_key_is_never_printed(
 
 def test_interrupt() -> None:
     class Interrupted:
-        async def complete(self, messages: list[Message]) -> ModelResponse:
+        async def complete(
+            self, messages: list[Message], tools: list[ToolSpec]
+        ) -> ModelResponse:
             raise KeyboardInterrupt
 
     assert run(ARGS, {}, lambda config: Interrupted()) == 130
@@ -83,3 +98,109 @@ def test_output_is_utf8_when_redirected(
 
     getattr(sys, stream).flush()
     assert raw[stream].getvalue().decode("utf-8").strip() == expected
+
+
+def read(path: str, id: str = "1") -> ToolCall:
+    return ToolCall(id, "read_file", json.dumps({"path": path}))
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_reads_a_file_then_answers(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "README.md").write_text("About cats")
+    provider = FakeProvider([read("README.md")], "It is about cats.")
+    assert run(ARGS, {}, lambda config: provider) == 0
+    assert provider.requests[1][-2:] == [
+        Message("assistant", "", (read("README.md"),)),
+        Message("tool", "About cats", tool_call_id="1"),
+    ]
+    output = capsys.readouterr()
+    assert (output.out, output.err) == ("It is about cats.\n", "")
+
+
+def test_hidden_file_is_blocked_and_the_run_continues(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C43, and separate results for the calls in one reply."""
+    (project / ".env").write_text("PASSWORD=hunter2")
+    (project / "a.txt").write_text("fine")
+    provider = FakeProvider([read(".env"), read("a.txt", "2")], "It was blocked.")
+    assert run(ARGS, {}, lambda config: provider) == 0
+    assert provider.requests[1][-2:] == [
+        Message("tool", "blocked by policy", tool_call_id="1"),
+        Message("tool", "fine", tool_call_id="2"),
+    ]
+    assert "hunter2" not in repr(provider.requests)
+    output = capsys.readouterr()
+    assert output.out == "It was blocked.\n"
+    assert output.err == "Blocked read_file on '.env': blocked by policy\n"
+
+
+@pytest.mark.parametrize(("flags", "turns"), [([], 50), (["--max-turns", "3"], 3)])
+def test_turn_limit(
+    flags: list[str], turns: int, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C8, C9, C11, and C80: calls that fail count as turns."""
+    provider = FakeProvider([ToolCall("1", "no_such_tool", "{}")])
+    assert run([*ARGS, *flags], {}, lambda config: provider) == 3
+    assert len(provider.requests) == turns
+    assert f"limit of {turns} turns" in capsys.readouterr().err
+
+
+def test_refuses_to_start_in_home(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C4"""
+    monkeypatch.setattr(Path, "home", lambda: project)
+    provider = FakeProvider("Hi")
+    assert run(ARGS, {}, lambda config: provider) == 1
+    assert not provider.requests
+    assert "home folder" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["home", "cwd"])
+def test_unknown_folder_is_a_clear_error(
+    name: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail() -> Path:
+        raise RuntimeError("no folder") if name == "home" else FileNotFoundError("gone")
+
+    monkeypatch.setattr(Path, name, fail)
+    assert run(ARGS, {}, lambda config: FakeProvider("Hi")) == 1
+    assert "Error: cannot check" in capsys.readouterr().err
+
+
+def test_control_characters_are_shown(capsys: pytest.CaptureFixture[str]) -> None:
+    answer = "a\x1b[2J\u202eb\r\n\tc\rd é"
+    assert run(ARGS, {}, lambda config: FakeProvider(answer)) == 0
+    assert capsys.readouterr().out == "a\\x1b[2J\\u202eb\n\tc\\rd é\n"
+
+
+class OneReply:
+    def __init__(self, response: ModelResponse) -> None:
+        self.response = response
+
+    async def complete(
+        self, messages: list[Message], tools: list[ToolSpec]
+    ) -> ModelResponse:
+        return self.response
+
+
+def test_turn_limit_shows_the_last_text(capsys: pytest.CaptureFixture[str]) -> None:
+    provider = OneReply(ModelResponse("So far", (ToolCall("1", "nope", "{}"),)))
+    assert run([*ARGS, "--max-turns", "1"], {}, lambda config: provider) == 3
+    assert capsys.readouterr().out == "So far\n"
+
+
+def test_cut_off_answer_gives_a_warning(capsys: pytest.CaptureFixture[str]) -> None:
+    provider = OneReply(ModelResponse("Hel", cut_off=True))
+    assert run(ARGS, {}, lambda config: provider) == 0
+    output = capsys.readouterr()
+    assert output.out == "Hel\n"
+    assert "output limit" in output.err
