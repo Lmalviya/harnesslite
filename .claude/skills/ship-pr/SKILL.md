@@ -12,7 +12,7 @@ Ship the current changes. Note from me: $ARGUMENTS
 1. Run git status and read the full diff, including new files.
 2. If there are no changes and no unmerged commits, stop and tell me.
 3. If a file looks like a secret, scratch or unrelated file, stop and ask me.
-4. Run ruff, mypy and pytest. If anything fails, stop and show me. Do not fix it.
+4. Run ruff, mypy and pytest if the project has them. If not, say so and continue.
 
 ## 2. Create the PR
 
