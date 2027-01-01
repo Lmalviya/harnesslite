@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -139,8 +140,23 @@ def test_start_dir(tmp_path: Path) -> None:
 
 
 @windows_only
+def test_host_without_a_share_is_outside(root: Path) -> None:
+    """C39"""
+    assert status(root, r"\\host") == "outside"
+
+
+@windows_only
 @pytest.mark.parametrize(
-    "raw", [r"\\host\share\a.txt", "//host/share/a.txt", r"\\host", r"\\?\UNC\host\s\a"]
+    "raw",
+    [
+        *(r"\\host\share\a.txt", "//host/share/a.txt", r"\\?\UNC\host\s\a"),
+        pytest.param(
+            r"\\host",
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 12), reason="Python 3.11 reads it as C:\\host"
+            ),
+        ),
+    ],
 )
 def test_network_path_is_refused_without_contacting_the_host(
     root: Path, monkeypatch: pytest.MonkeyPatch, raw: str
