@@ -29,14 +29,14 @@ Focus from me, if any: $ARGUMENTS
 4. Run all checks.
 
 ## 3. Review
-
-1. Run these at the same time, because neither changes files:
+1. If the change adds more than about 100 lines of code, not counting tests, run /simplify first and wait for it to finish. Keep only changes that make the code easier to read. Run all checks again.
+2. Run these at the same time, because neither changes files:
    - the spec-checker subagent, with the approved proposal, the criteria and the list of changed files
    - /code-review, without --fix
    If you cannot start one of them, tell me to run it myself.
-2. Check each finding against the code. Fix the real ones yourself, in this session. Never weaken or delete a test to make it pass.
-3. Run all checks again, then the command from the proposal.
-4. Do this review once. Do not start another round for small issues.
+3. Check each finding against the code. Fix the real ones yourself, in this session. Never weaken or delete a test to make it pass.
+4. Run all checks again, then the command from the proposal.
+5. Do this review once. Do not start another round for small issues.
 
 ## 4. Report
 
@@ -46,5 +46,6 @@ Focus from me, if any: $ARGUMENTS
    - problems found and fixed
    - findings you rejected, and why
    - anything not finished
-3. If the step touched files, paths, permissions or commands, tell me to run /security-review after committing.
-4. Stop. Do not commit.
+3. If the step touched files, paths, permissions or commands, remind me to run /security-review when /ship-pr asks "Merge this PR?", before I say yes.
+4. If the step touched files, paths, permissions or commands, tell me to run /security-review after committing.
+5. Stop. Do not commit.
