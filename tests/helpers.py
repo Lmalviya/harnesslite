@@ -1,9 +1,10 @@
-import os
+import sys
 from pathlib import Path
 
 
 def link_folder(path: Path, target: Path) -> None:
-    if os.name == "nt":  # junctions need no special rights
+    # mypy understands this check, so it skips the Windows part on other systems.
+    if sys.platform == "win32":  # junctions need no special rights
         import _winapi
 
         _winapi.CreateJunction(str(target), str(path))
