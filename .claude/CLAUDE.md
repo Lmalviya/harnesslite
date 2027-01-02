@@ -4,11 +4,36 @@ A small, readable coding agent harness in Python. It must work on Windows, macOS
 
 ## Where things are
 
-- docs/specs: what we build and why
+- docs/specs: what we build and why, with numbered criteria ("C39")
 - docs/design/000-architecture.md: modules and import rules
-- docs/plans: steps and progress
+- docs/design/001 and later: designs of risky parts
+- docs/plans: the tasks, in order
+- .claude/rules/python.md: how we write Python
+- docs/workflow.md: how we work
 
 If code and these documents disagree, stop and tell me.
+
+## Planning a task
+
+When I ask for a task by number, such as "task 3.2":
+
+1. Read its card in docs/plans. Then read only the criteria and design sections the card names, and the code it touches. Use search to find them. Do not read whole documents.
+2. Write a plan that fits on one page:
+   - files and functions to add or change, and existing functions to reuse
+   - what can go wrong, and how the code handles each case: bad input, missing files, links, limits, hidden files, differences between systems
+   - one test for each criterion and for each case above
+   - what is left out
+   - decisions I need to make, with your recommendation
+3. If the card is too big for one small PR, or the card, spec, design and code disagree, say so first.
+
+## Building a task
+
+1. Create a branch from the latest main.
+2. Write the tests first and see them fail for the right reason. Then write the simplest code that passes.
+3. If the plan turns out to be wrong, stop and tell me. Do not work around it.
+4. Run the checks below.
+5. Reread the whole diff once against .claude/rules/python.md and fix what breaks a rule.
+6. Stop. Do not commit, and do not tick the task.
 
 ## Checks
 
@@ -19,21 +44,12 @@ Run all four before saying work is finished:
 - `uv run mypy`
 - `uv run pytest`
 
-## Code style
-
-- Write the simplest code that meets the spec. Add nothing for later steps.
-- Prefer clear steps over clever one-liners. Use `if items:`, not `if [x for x in items]:`.
-- One job per function. Return early instead of nesting.
-- Use names that explain purpose. Comments explain why, not what.
-- Add type hints everywhere. Avoid `Any` unless there is a reason.
-- Catch specific exceptions. Never hide an error.
-- Do not silence ruff or mypy without asking me.
-
 ## Safety
 
 - Every tool call goes through `executor`. Anything unknown is denied.
 - Never print, log or commit an API key.
 - Tests never call a real model.
+- Do not silence ruff or mypy without asking me.
 
 ## Git
 

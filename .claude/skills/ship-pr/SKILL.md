@@ -24,7 +24,7 @@ Ship the current changes. Note from me: $ARGUMENTS
 
 ## 3. Ask me
 
-Show the PR link, the files changed and the check results. Then ask: "Merge this PR?" Stop and wait for my answer.
+Show the PR link, the files changed and the check results. If the task's card in docs/plans says High risk, remind me to run /security-review before I answer. Then ask: "Merge this PR?" Stop and wait for my answer.
 
 ## 4. Merge, only after I say yes
 
