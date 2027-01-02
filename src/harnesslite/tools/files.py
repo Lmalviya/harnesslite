@@ -2,23 +2,28 @@
 
 import asyncio
 import codecs
+import difflib
+import io
+import os
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import BinaryIO
+from typing import Annotated, BinaryIO
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from harnesslite.paths import ProjectPaths
 from harnesslite.tools.base import (
+    PATH_CHANGED,
     Arguments,
     OptionalCount,
     PreparedCall,
     ToolError,
     existing_path,
+    real_path,
 )
-from harnesslite.types import Limits, ToolRequest, ToolResult, ToolSpec
+from harnesslite.types import Limits, Preview, ToolRequest, ToolResult, ToolSpec
 
 PIECES_PER_PAUSE = 10_000
 
@@ -50,7 +55,7 @@ class ReadFile:
 
 
 @dataclass
-class _PreparedRead:
+class _PreparedRead(PreparedCall):
     request: ToolRequest
     arguments: ReadFileArguments
     paths: ProjectPaths
@@ -142,3 +147,107 @@ class _PreparedRead:
                 f"start_line={start + 1}{end_argument}."
             )
         return message
+
+
+def _check_unicode(text: str) -> str:
+    try:
+        text.encode()
+    except UnicodeEncodeError:  # JSON can hold half of a two-part character
+        raise ValueError("contains a broken Unicode character") from None
+    return text
+
+
+UnicodeText = Annotated[str, AfterValidator(_check_unicode)]
+
+
+class WriteFileArguments(Arguments):
+    path: UnicodeText = Field(description="File path, relative to the project folder")
+    content: UnicodeText = Field(description="The full content of the file")
+
+
+class WriteFile:
+    def __init__(self, paths: ProjectPaths) -> None:
+        self._paths = paths
+        self.spec = ToolSpec(
+            "write_file",
+            "Create a text file in the project, with any missing folders. "
+            "The user must approve it. An existing file cannot be replaced.",
+            WriteFileArguments.model_json_schema(),
+        )
+
+    def validate(self, args: object) -> PreparedCall:
+        arguments = WriteFileArguments.parse(args)
+        # pathlib drops such an ending, which would create a file named like the folder.
+        if os.path.basename(arguments.path) in ("", ".", ".."):
+            raise ToolError("path: must end with a file name")
+        request = ToolRequest(self.spec.name, arguments.path)
+        return _PreparedWrite(request, arguments.content, self._paths)
+
+
+@dataclass
+class _PreparedWrite(PreparedCall):
+    request: ToolRequest
+    content: str
+    paths: ProjectPaths
+    previewed_path: Path | None = field(default=None, init=False)
+
+    def preview(self) -> Preview:
+        name = self.request.path
+        path = real_path(self.paths, name)
+        if os.path.lexists(path):
+            raise ToolError(f"{name} already exists, and cannot be replaced.")
+        self.previewed_path = path
+        return Preview(self._link_note(path) + _new_file_diff(name, self.content))
+
+    def _link_note(self, path: Path) -> str:
+        """Say where the file will really be, if the path does not show it."""
+        name = self.request.path
+        real_name = path.relative_to(self.paths.check(".").real)
+        if Path(name) == real_name:
+            return ""
+        return f"{name!r} leads to {real_name.as_posix()!r}\n"
+
+    async def run(self) -> ToolResult:
+        name = self.request.path
+        path = real_path(self.paths, name)
+        if path != self.previewed_path:
+            raise ToolError(PATH_CHANGED)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ToolError(f"{name} cannot be created: {error.strerror}") from None
+        _write_new_file(path, name, self.content.encode())
+        return ToolResult(f"Created {name}.")
+
+
+def _new_file_diff(name: str, content: str) -> str:
+    # repr shows a line break in the name, which could imitate part of the prompt.
+    shown_name = repr(name)
+    if not content:
+        return f"{shown_name}\nThe new file is empty.\n"
+    # Unlike splitlines(), splits only at "\n". Nothing is added to the last line,
+    # because a "\r" at its end would then look like an ordinary line ending.
+    lines = list(io.StringIO(content))
+    return "".join(difflib.unified_diff([], lines, "(new file)", shown_name))
+
+
+def _open_new(path: Path, name: str) -> BinaryIO:
+    try:
+        return path.open("xb")
+    except FileExistsError:
+        raise ToolError(
+            f"{name} was created while the user was deciding, so it was not "
+            "written. Read it before you continue."
+        ) from None
+    except OSError as error:
+        raise ToolError(f"{name} cannot be created: {error.strerror}") from None
+
+
+def _write_new_file(path: Path, name: str, content: bytes) -> None:
+    file = _open_new(path, name)
+    try:
+        with file:
+            file.write(content)
+    except OSError as error:
+        path.unlink(missing_ok=True)  # do not leave half a file
+        raise ToolError(f"{name} cannot be written: {error.strerror}") from None

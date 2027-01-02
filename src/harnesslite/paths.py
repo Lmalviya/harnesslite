@@ -45,6 +45,7 @@ class IgnoreRule:
 class PathCheck:
     status: PathStatus
     real: Path
+    protected: bool = False  # may be read, but not created or changed
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,8 @@ class ProjectPaths:
         self._root = root.resolve()
         # Read only once, so that a later change cannot reveal files.
         self._ignore_rules = _parse_rules(_read_ignore_file(self._root / IGNORE_FILE))
+        # .harnessignore can be a link, and changing its target changes the rules.
+        self._ignore_target = _normalize_all((self._root / IGNORE_FILE).resolve())
 
     def check(self, raw: str) -> PathCheck:
         written = self._root / raw
@@ -94,7 +97,7 @@ class ProjectPaths:
             return PathCheck("outside", real)
         if self._is_hidden_here(written_parts, tidy_parts, real):
             return PathCheck("hidden", real)
-        return PathCheck("ok", real)
+        return PathCheck("ok", real, self._is_protected(real))
 
     def spellings(self, raw: str) -> Spellings:
         """Find a relative path on disk, name by name and case-sensitively."""
@@ -121,6 +124,12 @@ class ProjectPaths:
         if not os.path.isdir(check.real):
             return []
         return [folder / name for name in _names_like(check.real, part)]
+
+    def _is_protected(self, real: Path) -> bool:
+        """Whether writing here would create or change .harnessignore."""
+        names = [_normalize(part) for part in real.relative_to(self._root).parts]
+        # A path below it counts too, because writing there would create a folder.
+        return names[:1] == [IGNORE_FILE] or _normalize_all(real) == self._ignore_target
 
     def _is_hidden_here(
         self, written_parts: Sequence[str], tidy_parts: tuple[str, ...], real: Path
@@ -323,6 +332,10 @@ def _normalize(name: str) -> str:
     # Windows ignores dots and spaces at the end of a name.
     folded = unicodedata.normalize("NFC", name).casefold()
     return unicodedata.normalize("NFC", folded).rstrip(". ")
+
+
+def _normalize_all(path: Path) -> list[str]:
+    return [_normalize(part) for part in path.parts]
 
 
 def _lower(text: str) -> str:

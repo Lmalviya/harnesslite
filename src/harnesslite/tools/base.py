@@ -13,7 +13,7 @@ from pydantic import (
 )
 
 from harnesslite.paths import ProjectPaths
-from harnesslite.types import ToolRequest, ToolResult, ToolSpec
+from harnesslite.types import Preview, ToolRequest, ToolResult, ToolSpec
 
 
 class ToolError(Exception):
@@ -24,6 +24,10 @@ class PreparedCall(Protocol):
     """A call with valid arguments that has not run yet."""
 
     request: ToolRequest
+
+    def preview(self) -> Preview:
+        """Say what would change. Only tools that need approval have one."""
+        raise ToolError("This tool cannot show what it would change.")
 
     async def run(self) -> ToolResult: ...
 
@@ -36,18 +40,26 @@ class Tool(Protocol):
         ...
 
 
-def existing_path(paths: ProjectPaths, name: str) -> Path:
+PATH_CHANGED = "The path changed after it was checked."
+
+
+def real_path(paths: ProjectPaths, name: str) -> Path:
     """Check the path again just before use, and return where it really leads."""
     check = paths.check(name)
     if check.status != "ok":
-        raise ToolError("The path changed after it was checked.")
+        raise ToolError(PATH_CHANGED)
+    return check.real
+
+
+def existing_path(paths: ProjectPaths, name: str) -> Path:
+    path = real_path(paths, name)
     try:
-        check.real.stat()  # unlike exists(), always reports a folder it cannot enter
+        path.stat()  # unlike exists(), always reports a folder it cannot enter
     except (FileNotFoundError, NotADirectoryError):
         raise ToolError(f"{name} does not exist.") from None
     except OSError as error:
         raise ToolError(f"{name} cannot be read: {error.strerror}") from None
-    return check.real
+    return path
 
 
 # An optional number, counted from 1. The explicit schema avoids a union of integer

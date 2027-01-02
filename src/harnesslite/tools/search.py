@@ -163,7 +163,7 @@ class ListDirectory:
 
 
 @dataclass
-class _PreparedList:
+class _PreparedList(PreparedCall):
     request: ToolRequest
     depth: int
     paths: ProjectPaths
@@ -244,7 +244,7 @@ def _has_no_wildcard(part: str) -> bool:
 
 
 @dataclass
-class _PreparedFind:
+class _PreparedFind(PreparedCall):
     request: ToolRequest
     parts: tuple[str, ...]
     folders: tuple[str, ...]  # the parts that lead to where the search starts
@@ -424,7 +424,7 @@ class FileSearcher:
 
 
 @dataclass
-class _PreparedSearch:
+class _PreparedSearch(PreparedCall):
     request: ToolRequest
     expression: re.Pattern[str]
     paths: ProjectPaths

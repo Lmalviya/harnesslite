@@ -6,9 +6,11 @@ import io
 import os
 import sys
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
+
+from prompt_toolkit import PromptSession
 
 from harnesslite.agent import Agent
 from harnesslite.config import Config, ConfigError, Flags, load, positive_int
@@ -17,7 +19,7 @@ from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
 from harnesslite.tools import build_tools
-from harnesslite.types import Limits, Outcome, ProviderError
+from harnesslite.types import Limits, Outcome, Preview, ProviderError
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -31,17 +33,34 @@ def open_provider(config: Config) -> Provider:
     return OpenAIProvider(config.api_url, config.model, config.api_key)
 
 
+async def ask_user() -> bool:
+    """Ask for the whole word, so that a stray key cannot approve anything."""
+    session: PromptSession[str] = PromptSession()
+    try:
+        answer = await session.prompt_async('Type "yes" to approve: ')
+    except EOFError:
+        return False
+    return answer.strip().lower() == "yes"
+
+
 def run(
     argv: Sequence[str],
     env: Mapping[str, str],
     make_provider: Callable[[Config], Provider] = open_provider,
+    ask: Callable[[], Awaitable[bool]] | None = None,
 ) -> int:
+    """Run one prompt and return the exit code. Without ask, no user is present."""
     args = _parser().parse_args(argv)
     key = env.get("HARNESSLITE_API_KEY", "").strip()
 
     def show(text: str, stream: TextIO) -> None:
         text = text.replace(key, "[API key]") if key else text
         print(_visible(text), file=stream)
+
+    async def approve(preview: Preview) -> bool:
+        # Not stderr, which may be redirected while a user is present.
+        show(preview.text, sys.stdout)
+        return ask is not None and await ask()
 
     try:
         cwd = Path.cwd()
@@ -57,8 +76,9 @@ def run(
         paths = ProjectPaths(cwd)
         executor = Executor(
             build_tools(paths, Limits()),
-            Permissions(paths),
+            Permissions(paths, user_present=ask is not None),
             notify=lambda text: show(text, sys.stderr),
+            approve=approve,
         )
         agent = Agent(make_provider(config), executor, config.max_turns)
         outcome = asyncio.run(agent.run(args.prompt))
@@ -77,7 +97,14 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    sys.exit(run(sys.argv[1:], os.environ))
+    user_present = _is_terminal(sys.stdin) and _is_terminal(sys.stdout)
+    ask = ask_user if user_present else None
+    sys.exit(run(sys.argv[1:], os.environ, ask=ask))
+
+
+def _is_terminal(stream: TextIO | None) -> bool:
+    # Python sets a stream to None if it was closed before the start.
+    return stream is not None and stream.isatty()
 
 
 def _show_outcome(

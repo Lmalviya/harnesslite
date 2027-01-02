@@ -151,7 +151,7 @@ def test_paths_that_lead_outside_are_denied(tmp_path: Path) -> None:
     root.mkdir()
     other.mkdir()
     link_folder(root / "out", other)
-    permissions = Permissions(ProjectPaths(root))
+    permissions = Permissions(ProjectPaths(root), user_present=True)
     for path in ("out", "..", str(other)):
         decision = permissions.decide(ToolRequest("list_directory", path))
         assert decision.kind == "deny", path
