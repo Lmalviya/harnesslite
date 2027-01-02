@@ -78,7 +78,8 @@ The import rules apply to the whole package: every file may import only `types`,
 # paths
 def check_start_dir(cwd: Path, home: Path) -> str | None      # reason to refuse
 class ProjectPaths:
-    def check(self, raw: str) -> PathCheck                    # status, real path, display path
+    def check(self, raw: str) -> PathCheck                    # status, real path
+    def spellings(self, raw: str) -> Spellings                # paths on disk that differ only in accent form
     def word_is_hidden(self, word: str) -> bool               # for the bash check
 
 # provider

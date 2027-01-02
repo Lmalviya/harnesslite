@@ -4,7 +4,6 @@ import asyncio
 import os
 import re
 import sys
-import unicodedata
 from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -13,7 +12,7 @@ from pathlib import Path
 
 from pydantic import Field
 
-from harnesslite.paths import ProjectPaths, glob_matches, parse_glob
+from harnesslite.paths import ProjectPaths, compose_accents, glob_matches, parse_glob
 from harnesslite.tools.base import (
     Arguments,
     OptionalCount,
@@ -218,7 +217,7 @@ class FindFiles:
 def _parse_pattern(pattern: str) -> tuple[str, ...]:
     try:
         _check_pattern(pattern)
-        return parse_glob(_compose(pattern))
+        return parse_glob(compose_accents(pattern))
     except ValueError as error:
         raise ToolError(f"pattern: {error}") from None
 
@@ -240,11 +239,6 @@ def _has_no_wildcard(part: str) -> bool:
     return not any(char in part for char in "*?[")
 
 
-def _compose(text: str) -> str:
-    # The same accented letter can be stored as one character or as two.
-    return unicodedata.normalize("NFC", text)
-
-
 @dataclass
 class _PreparedFind:
     request: ToolRequest
@@ -255,56 +249,55 @@ class _PreparedFind:
 
     async def run(self) -> ToolResult:
         walker = Walker(self.paths)
-        try:
-            lines, truncated = await _first_lines(
-                self._matching_files(walker), self.max_files
-            )
-        except OSError as error:
-            name = "/".join(self.folders) or "."
-            raise ToolError(f"{name} cannot be read: {error.strerror}") from None
+        files = self._matching_files(walker)
+        lines, truncated = await _first_lines(files, self.max_files)
         note = self._truncation_note() if truncated else None
         return ToolResult(_format(lines, note, walker))
 
     async def _matching_files(self, walker: Walker) -> AsyncIterator[Entry]:
-        start = self._start_folder()
-        if start is None:
-            return
+        async for entry in self._entries(walker):
+            names = [compose_accents(name) for name in entry.path.parts]
+            if glob_matches(self.parts, names) and self._is_file(entry.path):
+                yield entry
+
+    async def _entries(self, walker: Walker) -> AsyncIterator[Entry]:
+        for start in self._start_folders():
+            async for entry in self._entries_below(start, walker):
+                yield entry
+
+    async def _entries_below(self, start: Path, walker: Walker) -> AsyncIterator[Entry]:
         depth = len(self.parts) - len(self.folders)
         if "**" in self.parts:
             depth = sys.maxsize
-        async for entry in walker.walk(start, depth):
-            names = [_compose(name) for name in entry.path.parts]
-            if glob_matches(self.parts, names) and self._is_file(entry.path):
+        try:
+            async for entry in walker.walk(start, depth):
                 yield entry
+        except OSError as error:
+            name = start.as_posix()
+            raise ToolError(f"{name} cannot be read: {error.strerror}") from None
 
     def _is_file(self, path: Path) -> bool:
         # A link that leads nowhere is neither a file nor a folder.
         check = self.paths.check(str(path))
         return check.status == "ok" and os.path.isfile(check.real)
 
-    def _start_folder(self) -> Path | None:
-        """Return the folder as it is named on disk, or None if there is none.
+    def _start_folders(self) -> list[Path]:
+        """Return the folders as they are named on disk.
 
-        Windows and macOS would also open it under a name in another case.
+        Windows and macOS would also open them under a name in another case.
         """
-        folder = Path()
-        for part in self.folders:
-            names = self._names_in(folder)
-            name = next((name for name in names if _compose(name) == part), None)
-            if name is None:
-                return None
-            folder /= name
-        return folder if self._real_folder(folder) else None
+        found = self.paths.spellings("/".join(self.folders))
+        if found.unreadable is not None:
+            raise ToolError(
+                f"{found.unreadable.as_posix()} cannot be read, so the search could "
+                "not reach the folders in it."
+            )
+        return [path for path in found.paths if self._is_folder(path)]
 
-    def _names_in(self, folder: Path) -> list[str]:
-        real = self._real_folder(folder)
-        return os.listdir(real) if real else []
-
-    def _real_folder(self, folder: Path) -> Path | None:
+    def _is_folder(self, path: Path) -> bool:
         # Checked again, because it may have been replaced by a link.
-        check = self.paths.check(str(folder))
-        is_folder = check.status == "ok" and os.path.isdir(check.real)
-        return check.real if is_folder else None
+        check = self.paths.check(str(path))
+        return check.status == "ok" and os.path.isdir(check.real)
 
     def _truncation_note(self) -> str:
         return (
