@@ -38,8 +38,12 @@ def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
         ("write_file", "a.txt", "ask"),
         ("write_file", ".env", "deny"),
         ("write_file", "../a.txt", "deny"),
+        ("edit_file", "a.txt", "ask"),
+        ("edit_file", ".env", "deny"),
+        ("edit_file", "../a.txt", "deny"),
         ("read_file", ".harnessignore", "allow"),
         ("write_file", ".harnessignore", "deny"),
+        ("edit_file", ".harnessignore", "deny"),
         ("no_such_tool", "a.txt", "deny"),
     ],
 )
@@ -49,7 +53,8 @@ def test_permissions(tmp_path: Path, tool: str, path: str, kind: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "kind"), [("read_file", "allow"), ("write_file", "deny")]
+    ("tool", "kind"),
+    [("read_file", "allow"), ("write_file", "deny"), ("edit_file", "deny")],
 )
 def test_permissions_without_a_user(tmp_path: Path, tool: str, kind: str) -> None:
     """C32, C38"""

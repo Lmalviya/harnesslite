@@ -20,6 +20,17 @@ def _show_char(char: str) -> str:
     return char
 
 
+def make_exact(text: str) -> str:
+    """Also show invisible characters and unusual spaces, for text to approve."""
+    return "".join(_show_unprintable(char) for char in make_visible(text))
+
+
+def _show_unprintable(char: str) -> str:
+    if char.isprintable() or char in "\n\t":
+        return char
+    return ascii(char)[1:-1]
+
+
 def render(facts: Facts, outcome: Outcome) -> str:
     lines = [
         "Facts, recorded by harnesslite:",

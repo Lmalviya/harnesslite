@@ -347,6 +347,17 @@ def test_control_characters_in_a_new_file_are_shown(
     assert "+a\\x1b[2Jb\\rc\n" in capsys.readouterr().out
 
 
+def test_invisible_characters_are_shown_only_in_the_prompt(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C33, C92"""
+    provider = FakeProvider([write("a.txt", "a\u200bb\u00a0é漢😀\tc")], "x\u200dy")
+    run(ARGS, {}, lambda config: provider, say_no)
+    output = capsys.readouterr().out
+    assert "+a\\u200bb\\xa0é漢😀\tc\n" in output
+    assert "x\u200dy" in output
+
+
 def test_carriage_return_at_the_end_of_a_new_file_is_shown(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

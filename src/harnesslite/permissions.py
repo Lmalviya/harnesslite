@@ -12,6 +12,7 @@ TOOL_RULES: dict[str, Literal["allow", "ask"]] = {
     "find_files": "allow",
     "search_text": "allow",
     "write_file": "ask",
+    "edit_file": "ask",
 }
 
 DENIALS = {

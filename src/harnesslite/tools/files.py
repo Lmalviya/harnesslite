@@ -5,12 +5,15 @@ import codecs
 import difflib
 import io
 import os
+import re
 import shutil
 import stat
 import tempfile
-from collections.abc import AsyncIterator
+from abc import abstractmethod
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from functools import partial
+from itertools import takewhile
 from pathlib import Path
 from typing import Annotated, BinaryIO
 
@@ -29,7 +32,7 @@ from harnesslite.tools.base import (
 from harnesslite.types import Limits, Preview, ToolRequest, ToolResult, ToolSpec
 
 PIECES_PER_PAUSE = 10_000
-BYTE_ORDER_MARK = "\ufeff"
+CONTEXT_LINES = 3  # shown around a change, as difflib does by default
 
 
 class ReadFileArguments(Arguments):
@@ -185,15 +188,55 @@ class WriteFile:
         if os.path.basename(arguments.path) in ("", ".", ".."):
             raise ToolError("path: must end with a file name")
         request = ToolRequest(self.spec.name, arguments.path)
-        return _PreparedWrite(request, arguments.content, self._paths)
+        return _PreparedWrite(request, self._paths, arguments.content)
+
+
+class EditFileArguments(Arguments):
+    path: UnicodeText = Field(description="File path, relative to the project folder")
+    old_text: UnicodeText = Field(
+        min_length=1,
+        description="The exact text to replace. It must occur only once in the file",
+    )
+    new_text: UnicodeText = Field(
+        description="The text to put in its place. Empty to delete the old text"
+    )
+
+
+class EditFile:
+    def __init__(self, paths: ProjectPaths) -> None:
+        self._paths = paths
+        self.spec = ToolSpec(
+            "edit_file",
+            "Replace one exact piece of text in an existing text file in the project. "
+            "The user must approve it.",
+            EditFileArguments.model_json_schema(),
+        )
+
+    def validate(self, args: object) -> PreparedCall:
+        arguments = EditFileArguments.parse(args)
+        if _unix_text(arguments.old_text) == _unix_text(arguments.new_text):
+            raise ToolError(
+                "new_text: must differ from old_text in more than line endings"
+            )
+        request = ToolRequest(self.spec.name, arguments.path)
+        return _PreparedEdit(request, self._paths, arguments)
 
 
 @dataclass
-class _PreparedWrite(PreparedCall):
+class _PreparedChange(PreparedCall):
+    """What writing and editing share: the checks before and after approval."""
+
     request: ToolRequest
-    content: str
     paths: ProjectPaths
     previewed_path: Path | None = field(default=None, init=False)
+
+    @abstractmethod
+    def _diff(self, before: bytes | None) -> str:
+        """Show the change, or raise an error if it is not possible."""
+
+    @abstractmethod
+    def _apply(self, path: Path, before: bytes | None) -> ToolResult:
+        """Make the approved change."""
 
     def preview(self) -> Preview:
         name = self.request.path
@@ -201,16 +244,6 @@ class _PreparedWrite(PreparedCall):
         before = _current_content(path, name)
         self.previewed_path = path
         return Preview(self._link_note(path) + self._diff(before), before)
-
-    def _diff(self, before: bytes | None) -> str:
-        name = self.request.path
-        if before is None:
-            return _new_file_diff(name, self.content)
-        old_text = _decode_text(before, name)
-        new_text = _match_line_endings(self.content, before)
-        if new_text == old_text:
-            raise ToolError(f"{name} already has this content, so nothing was done.")
-        return _replacement_diff(name, old_text, new_text)
 
     def _link_note(self, path: Path) -> str:
         """Say where the file will really be, if the path does not show it."""
@@ -227,22 +260,88 @@ class _PreparedWrite(PreparedCall):
             raise ToolError(PATH_CHANGED)
         if _current_content(path, name) != preview.before:
             raise _changed_meanwhile(name)
-        if preview.before is None:
+        return self._apply(path, preview.before)
+
+
+@dataclass
+class _PreparedWrite(_PreparedChange):
+    content: str
+
+    def _diff(self, before: bytes | None) -> str:
+        name = self.request.path
+        if before is None:
+            return _new_file_diff(name, self.content)
+        old_text = _decode_text(before, name)
+        new_text = _match_line_endings(self.content, before)
+        if new_text == old_text:
+            raise ToolError(f"{name} already has this content, so nothing was done.")
+        return _replacement_diff(name, old_text, new_text)
+
+    def _apply(self, path: Path, before: bytes | None) -> ToolResult:
+        name = self.request.path
+        if before is None:
             _create_file(path, name, self.content.encode())
             return ToolResult(f"Created {name}.")
-        new_text = _match_line_endings(self.content, preview.before)
+        new_text = _match_line_endings(self.content, before)
         _replace_file(path, name, new_text.encode())
         return ToolResult(f"Replaced {name}.")
 
 
+@dataclass
+class _PreparedEdit(_PreparedChange):
+    arguments: EditFileArguments
+    new_text: str = field(default="", init=False)  # the whole file, set by preview
+
+    def _diff(self, before: bytes | None) -> str:
+        name = self.request.path
+        if before is None:
+            raise ToolError(f"{name} does not exist. To create it, use write_file.")
+        text = _decode_text(before, name)
+        start, end = _find_once(self.arguments.old_text, text, name)
+        new_part = _match_line_endings(self.arguments.new_text, before)
+        self.new_text = text[:start] + new_part + text[end:]
+        return _replacement_diff(name, text, self.new_text)
+
+    def _apply(self, path: Path, before: bytes | None) -> ToolResult:
+        name = self.request.path
+        _replace_file(path, name, self.new_text.encode())
+        return ToolResult(f"Edited {name}.")
+
+
+def _find_once(old_text: str, text: str, name: str) -> tuple[int, int]:
+    """Return where the only match starts and ends."""
+    pattern = _any_line_ending(old_text)
+    match = pattern.search(text)
+    if match is None:
+        raise ToolError(
+            f"old_text was not found in {name}. "
+            "Read the file again and copy the text exactly."
+        )
+    # From the next character, so that overlapping matches count too.
+    if pattern.search(text, match.start() + 1):
+        raise ToolError(
+            f"old_text matches more than one place in {name}. "
+            "Include more of the lines around it."
+        )
+    return match.span()
+
+
+def _any_line_ending(text: str) -> re.Pattern[str]:
+    """Match this exact text with Windows or Unix line endings."""
+    lines = [re.escape(line) for line in _unix_text(text).split("\n")]
+    # The lookarounds keep a match from starting or ending inside a "\r\n".
+    line_ending = r"(?:\r\n|(?<!\r)\n)"
+    return re.compile(line_ending.join(lines) + r"(?!(?<=\r)\n)")
+
+
 def _current_content(path: Path, name: str) -> bytes | None:
-    """Read a file that may be replaced. None means that it does not exist."""
+    """Read a file that may be changed. None means that it does not exist."""
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise ToolError(f"{name} is not a file.")
         # Replacing needs only the folder's permission on macOS and Linux.
         if not os.access(path, os.W_OK):
-            raise ToolError(f"{name} is read-only, so it cannot be replaced.")
+            raise ToolError(f"{name} is read-only, so it cannot be changed.")
         return path.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         return None
@@ -263,19 +362,23 @@ def _decode_text(content: bytes, name: str) -> str:
     except UnicodeDecodeError:
         text = None
     if text is None or "\0" in text:
-        raise ToolError(f"{name} is not a UTF-8 text file, so it cannot be replaced.")
+        raise ToolError(f"{name} is not a UTF-8 text file, so it cannot be changed.")
     return text
 
 
 def _match_line_endings(text: str, before: bytes) -> str:
-    """Use the most common line ending of the file that is replaced."""
+    """Use the most common line ending of the file that is changed."""
     if b"\n" not in before:
         return text
-    unix_text = text.replace("\r\n", "\n")
+    unix_text = _unix_text(text)
     windows_endings, unix_endings = _count_line_endings(before)
     if windows_endings > unix_endings:
         return unix_text.replace("\n", "\r\n")
     return unix_text
+
+
+def _unix_text(text: str) -> str:
+    return text.replace("\r\n", "\n")
 
 
 def _count_line_endings(content: bytes) -> tuple[int, int]:
@@ -297,19 +400,55 @@ def _new_file_diff(name: str, content: str) -> str:
 
 def _replacement_diff(name: str, before: str, after: str) -> str:
     old_lines, new_lines = _split_lines(before), _split_lines(after)
-    diff = difflib.unified_diff(old_lines, new_lines, repr(name), repr(name))
-    return _invisible_changes(before, after) + "".join(map(_end_line, diff))
+    # difflib gives a huge diff if many lines are the same, so it gets only the part
+    # that differs.
+    start, end = _equal_lines_around(old_lines, new_lines)
+    old_part = old_lines[start : len(old_lines) - end]
+    new_part = new_lines[start : len(new_lines) - end]
+    diff = list(difflib.unified_diff(old_part, new_part, repr(name), repr(name)))
+    names, lines = diff[:2], diff[2:]
+    moved = [_move_position(line, start) for line in lines]
+    return "".join(names) + "".join(_show_line_ends(moved))
 
 
-def _invisible_changes(before: str, after: str) -> str:
-    """Name the changes that make a removed and an added line look the same."""
-    notes = ""
-    windows_endings, unix_endings = _count_line_endings(before.encode())
-    if windows_endings and unix_endings:  # the new text has only one kind
-        notes += "Line endings also change.\n"
-    if before.startswith(BYTE_ORDER_MARK) != after.startswith(BYTE_ORDER_MARK):
-        notes += "The invisible byte order mark also changes.\n"
-    return notes
+def _equal_lines_around(old: list[str], new: list[str]) -> tuple[int, int]:
+    """Count the equal lines at the start and at the end, without the context."""
+    start = _count_equal(zip(old, new, strict=False))
+    # The same line must not count both at the start and at the end.
+    old_rest, new_rest = old[start:], new[start:]
+    end = _count_equal(zip(reversed(old_rest), reversed(new_rest), strict=False))
+    return max(start - CONTEXT_LINES, 0), max(end - CONTEXT_LINES, 0)
+
+
+def _count_equal(pairs: Iterable[tuple[str, str]]) -> int:
+    """Count the pairs of equal lines before the first that differs."""
+    return sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
+
+
+def _move_position(line: str, lines_before: int) -> str:
+    """Correct the line numbers in "@@ -1,7 +1,7 @@" for lines that were left out."""
+    if not line.startswith("@@"):
+        return line
+    return re.sub(r"(?<=[-+])\d+", lambda n: str(int(n[0]) + lines_before), line)
+
+
+def _show_line_ends(lines: list[str]) -> list[str]:
+    """Label the line endings if the changed lines have both kinds."""
+    changed = [line for line in lines if line.startswith(("-", "+"))]
+    windows_endings, unix_endings = _count_line_endings("".join(changed).encode())
+    if windows_endings and unix_endings:
+        lines = [_label_line_ending(line) for line in lines]
+    return [_end_line(line) for line in lines]
+
+
+def _label_line_ending(line: str) -> str:
+    if not line.startswith(("-", "+")):
+        return line
+    if line.endswith("\r\n"):
+        return f"{line[:-2]} [Windows line ending]\n"
+    if line.endswith("\n"):
+        return f"{line[:-1]} [Unix line ending]\n"
+    return line
 
 
 def _split_lines(text: str) -> list[str]:

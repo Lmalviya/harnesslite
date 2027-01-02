@@ -64,7 +64,7 @@ Covers C13–C54, C80 and C94. Running an approved command is in [002: Commands]
 
 - After approval, the tool checks the path again and compares the file with the bytes in the preview. Any difference, including creation or deletion, cancels the write (C42). A tiny window between this comparison and the write remains.
 - An existing file is replaced atomically through a temporary file in the same folder, keeping its mode. On Windows, permissions set on that one file are lost; see [Known risks](000-architecture.md#known-risks). A new file is created in a mode that fails if it already exists. Missing parent folders are created.
-- `write_file` does not replace a file that is read-only or is not text, and does not ask if the content would stay the same. New content uses the old file's most common line ending, or `\n` if both are equally common. The prompt names changes that the diff cannot show: mixed line endings that become one kind, and a byte order mark.
+- `write_file` does not replace a file that is read-only or is not text, and does not ask if the content would stay the same. New content uses the old file's most common line ending, or `\n` if both are equally common. If the changed lines have both kinds of line ending, the diff labels each one. Equal lines at the start and end of the file are left out before `difflib` compares the rest, because it gives a huge diff for a file with many repeated lines.
 - Edits match with line endings normalized, then replace only the matched part. New text uses the file's most common line ending, and the rest stays byte for byte the same.
 
 ## Public interfaces
