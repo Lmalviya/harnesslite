@@ -32,9 +32,20 @@ def load(flags: Flags, env: Mapping[str, str]) -> Config:
         raise ConfigError("No API URL set. Use --api-url or HARNESSLITE_API_URL.")
     if not model:
         raise ConfigError("No model set. Use --model or HARNESSLITE_MODEL.")
-    api_key = env.get("HARNESSLITE_API_KEY", "").strip() or None
+    api_key = _api_key(env.get("HARNESSLITE_API_KEY", ""))
     max_turns = flags.max_turns or _max_turns(env.get("HARNESSLITE_MAX_TURNS"))
     return Config(api_url, model, api_key, max_turns)
+
+
+def _api_key(text: str) -> str | None:
+    key = text.strip()
+    # An HTTP error would quote such a key in escaped form, which is not masked.
+    if not (key.isascii() and key.isprintable()):
+        raise ConfigError(
+            "HARNESSLITE_API_KEY contains a line break or another character "
+            "that a key cannot have. Copy the key again."
+        )
+    return key or None
 
 
 def _max_turns(text: str | None) -> int:

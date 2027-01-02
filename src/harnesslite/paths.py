@@ -72,9 +72,9 @@ class ProjectPaths:
             real = written.resolve()
             written_parts = self._parts_below_root(written)
             tidy_parts = self._parts_below_root(Path(os.path.normpath(written)))
-        except (OSError, ValueError, RuntimeError):  # such as a NUL or a link loop
+        except (OSError, ValueError, RuntimeError):  # such as a link loop
             return PathCheck("invalid", written)
-        if os.name == "nt" and any(_is_windows_special(p) for p in written_parts):
+        if any(_is_invalid_name(part) for part in written_parts):
             return PathCheck("invalid", real)
         if not real.is_relative_to(self._root):
             return PathCheck("outside", real)
@@ -228,6 +228,11 @@ def _is_hidden(parts: Sequence[str]) -> bool:
     return (".git", "config") in pairwise(names) or any(
         name not in VISIBLE_NAMES and _matches(name, HIDDEN_NAMES) for name in names
     )
+
+
+def _is_invalid_name(part: str) -> bool:
+    # Not every Python version refuses a NUL when it resolves a path.
+    return "\0" in part or (os.name == "nt" and _is_windows_special(part))
 
 
 def _is_windows_special(part: str) -> bool:
