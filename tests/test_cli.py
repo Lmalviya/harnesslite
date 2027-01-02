@@ -1,9 +1,13 @@
+import asyncio
 import io
 import json
 import sys
 from pathlib import Path
 
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 from harnesslite import cli
 from harnesslite.cli import run
@@ -268,3 +272,158 @@ def test_cut_off_answer_gives_a_warning(capsys: pytest.CaptureFixture[str]) -> N
     output = capsys.readouterr()
     assert output.out == "Hel\n"
     assert "output limit" in output.err
+
+
+def write(path: str, content: str) -> ToolCall:
+    arguments = json.dumps({"path": path, "content": content})
+    return ToolCall("1", "write_file", arguments)
+
+
+async def say_yes() -> bool:
+    return True
+
+
+async def say_no() -> bool:
+    return False
+
+
+def test_approved_file_is_created(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C22, C33"""
+    provider = FakeProvider([write("hello.txt", "one\r\ntwo")], "Done.")
+    assert run(ARGS, {}, lambda config: provider, say_yes) == 0
+    assert (project / "hello.txt").read_bytes() == b"one\r\ntwo"
+    output = capsys.readouterr()
+    assert "'hello.txt'" in output.out
+    assert "\n+one\n+two\n" in output.out
+
+
+def test_diff_is_shown_before_the_question(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C33"""
+    shown_when_asked: list[str] = []
+
+    async def record_then_reject() -> bool:
+        shown_when_asked.append(capsys.readouterr().out)
+        return False
+
+    provider = FakeProvider([write("hello.txt", "text")], "Fine.")
+    run(ARGS, {}, lambda config: provider, record_then_reject)
+    assert len(shown_when_asked) == 1
+    assert "+text\n" in shown_when_asked[0]
+
+
+def test_rejected_file_is_not_created(project: Path) -> None:
+    """C35"""
+    provider = FakeProvider([write("new/hello.txt", "text")], "Fine.")
+    assert run(ARGS, {}, lambda config: provider, say_no) == 0
+    assert not list(project.iterdir())
+    assert "The user rejected this" in provider.requests[1][-1].text
+
+
+def test_without_a_user_nothing_is_created(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C38"""
+    provider = FakeProvider([write("hello.txt", "text")], "It was denied.")
+    assert run(ARGS, {}, lambda config: provider) == 0
+    assert not list(project.iterdir())
+    assert "no user is present" in provider.requests[1][-1].text
+    assert "Blocked write_file on 'hello.txt'" in capsys.readouterr().err
+
+
+def test_control_characters_in_a_new_file_are_shown(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C92"""
+    provider = FakeProvider([write("a.txt", "a\x1b[2Jb\rc")], "Done.")
+    run(ARGS, {}, lambda config: provider, say_no)
+    assert "+a\\x1b[2Jb\\rc\n" in capsys.readouterr().out
+
+
+def test_carriage_return_at_the_end_of_a_new_file_is_shown(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C22, C92"""
+    provider = FakeProvider([write("a.txt", "one\r\ntwo\r")], "Done.")
+    run(ARGS, {}, lambda config: provider, say_no)
+    assert "+one\n+two\\r\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("keys", "approved"),
+    [
+        *(("yes\r", True), (" YES \r", True)),
+        *(("y\r", False), ("no\r", False), ("\r", False), ("\x04", False)),
+    ],
+)
+def test_only_yes_approves(keys: str, approved: bool) -> None:
+    with (
+        create_pipe_input() as keyboard,
+        create_app_session(input=keyboard, output=DummyOutput()),
+    ):
+        keyboard.send_text(keys)
+        assert asyncio.run(cli.ask_user()) is approved
+
+
+def test_interrupt_at_the_prompt(project: Path) -> None:
+    provider = FakeProvider([write("hello.txt", "text")])
+    with (
+        create_pipe_input() as keyboard,
+        create_app_session(input=keyboard, output=DummyOutput()),
+    ):
+        keyboard.send_text("\x03")
+        assert run(ARGS, {}, lambda config: provider, cli.ask_user) == 130
+    assert not list(project.iterdir())
+
+
+class FakeStream(io.TextIOWrapper):
+    def __init__(self, terminal: bool) -> None:
+        super().__init__(io.BytesIO(), encoding="utf-8")
+        self._terminal = terminal
+
+    def isatty(self) -> bool:
+        return self._terminal
+
+
+@pytest.mark.parametrize(
+    ("input_terminal", "output_terminal", "asked"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_asks_only_if_input_and_output_are_terminals(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    input_terminal: bool,
+    output_terminal: bool,
+    asked: bool,
+) -> None:
+    """C38"""
+    provider = FakeProvider([write("hello.txt", "text")], "Done.")
+    monkeypatch.setattr(sys, "stdin", FakeStream(input_terminal))
+    monkeypatch.setattr(sys, "stdout", FakeStream(output_terminal))
+    monkeypatch.setattr(sys, "argv", ["harnesslite", *ARGS])
+    monkeypatch.setattr(cli, "OpenAIProvider", lambda *args: provider)
+    monkeypatch.setattr(cli, "ask_user", say_yes)
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert (project / "hello.txt").exists() is asked
+
+
+@pytest.mark.parametrize("closed", ["stdin", "stdout"])
+def test_closed_input_or_output_means_no_user(
+    project: Path, monkeypatch: pytest.MonkeyPatch, closed: str
+) -> None:
+    """C38"""
+    provider = FakeProvider([write("hello.txt", "text")], "Done.")
+    monkeypatch.setattr(sys, "stdin", FakeStream(terminal=True))
+    monkeypatch.setattr(sys, "stdout", FakeStream(terminal=True))
+    monkeypatch.setattr(sys, closed, None)  # what Python does for a closed stream
+    monkeypatch.setattr(sys, "argv", ["harnesslite", *ARGS])
+    monkeypatch.setattr(cli, "OpenAIProvider", lambda *args: provider)
+    monkeypatch.setattr(cli, "ask_user", say_yes)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 0
+    assert not list(project.iterdir())

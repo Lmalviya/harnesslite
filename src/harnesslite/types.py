@@ -48,6 +48,13 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class Preview:
+    """What the user sees before approving a call."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class ToolResult:
     text: str
     is_error: bool = False

@@ -7,7 +7,14 @@ from harnesslite.executor import Executor
 from harnesslite.paths import ProjectPaths
 from harnesslite.permissions import Permissions
 from harnesslite.tools import PreparedCall
-from harnesslite.types import Decision, ToolCall, ToolRequest, ToolResult, ToolSpec
+from harnesslite.types import (
+    Decision,
+    Preview,
+    ToolCall,
+    ToolRequest,
+    ToolResult,
+    ToolSpec,
+)
 
 
 class StubTool:
@@ -17,10 +24,15 @@ class StubTool:
         self.spec = ToolSpec("read_file", "", {})
         self.request = ToolRequest("read_file", path)
         self.bug = bug
+        self.previewed = False
         self.ran = False
 
     def validate(self, args: object) -> PreparedCall:
         return self
+
+    def preview(self) -> Preview:
+        self.previewed = True
+        return Preview("what will change")
 
     async def run(self) -> ToolResult:
         self.ran = True
@@ -39,16 +51,24 @@ def execute(
     permissions: Permissions,
     name: str = "read_file",
     arguments: str = "{}",
+    answer: bool | None = None,
 ) -> tuple[ToolResult, list[str]]:
+    async def approve(preview: Preview) -> bool:
+        assert preview == Preview("what will change")
+        assert not tool.ran
+        if answer is None:
+            pytest.fail("the user must not be asked")
+        return answer
+
     notices: list[str] = []
-    executor = Executor([tool], permissions, notices.append)
+    executor = Executor([tool], permissions, notices.append, approve)
     result = asyncio.run(executor.execute(ToolCall("1", name, arguments)))
     return result, notices
 
 
 @pytest.fixture
 def permissions(tmp_path: Path) -> Permissions:
-    return Permissions(ProjectPaths(tmp_path))
+    return Permissions(ProjectPaths(tmp_path), user_present=True)
 
 
 def test_allowed_call_runs(permissions: Permissions) -> None:
@@ -58,6 +78,7 @@ def test_allowed_call_runs(permissions: Permissions) -> None:
 def test_denied_call_never_runs(permissions: Permissions) -> None:
     tool = StubTool("\x1b[2J/.env")
     result, notices = execute(tool, permissions)
+    assert not tool.previewed
     assert not tool.ran
     assert result == ToolResult("blocked by policy", is_error=True)
     assert len(notices) == 1
@@ -65,12 +86,33 @@ def test_denied_call_never_runs(permissions: Permissions) -> None:
     assert "\x1b" not in notices[0]
 
 
-def test_call_that_needs_approval_does_not_run(tmp_path: Path) -> None:
+def test_approved_call_runs(tmp_path: Path) -> None:
+    """C33"""
+    always_ask = AlwaysAsk(ProjectPaths(tmp_path), user_present=True)
+    result, _ = execute(StubTool(), always_ask, answer=True)
+    assert result == ToolResult("done")
+
+
+def test_rejected_call_does_not_run(tmp_path: Path) -> None:
+    """C35"""
     tool = StubTool()
-    result, notices = execute(tool, AlwaysAsk(ProjectPaths(tmp_path)))
+    always_ask = AlwaysAsk(ProjectPaths(tmp_path), user_present=True)
+    result, _ = execute(tool, always_ask, answer=False)
     assert not tool.ran
     assert result.is_error
-    assert notices
+    assert "The user rejected this" in result.text
+
+
+def test_tool_without_a_preview_never_runs(tmp_path: Path) -> None:
+    class NoPreview(StubTool):
+        def preview(self) -> Preview:
+            return PreparedCall.preview(self)
+
+    tool = NoPreview()
+    always_ask = AlwaysAsk(ProjectPaths(tmp_path), user_present=True)
+    result, _ = execute(tool, always_ask)
+    assert not tool.ran
+    assert result.is_error
 
 
 @pytest.mark.parametrize(

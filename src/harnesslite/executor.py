@@ -1,14 +1,19 @@
 """Takes a tool call from the model's request to a result. The only way to run a tool.
 
-No facts are recorded yet, because reading a file is not one of them.
+No facts are recorded yet. They come with the final report.
 """
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from harnesslite.permissions import Permissions
 from harnesslite.tools import Tool, ToolError
-from harnesslite.types import ToolCall, ToolResult, ToolSpec
+from harnesslite.types import Preview, ToolCall, ToolResult, ToolSpec
+
+REJECTED = (
+    "The user rejected this, so nothing was done. "
+    "Do not try it again. Ask the user what they want instead."
+)
 
 
 class Executor:
@@ -17,10 +22,12 @@ class Executor:
         tools: Sequence[Tool],
         permissions: Permissions,
         notify: Callable[[str], None],
+        approve: Callable[[Preview], Awaitable[bool]],
     ) -> None:
         self._tools = {tool.spec.name: tool for tool in tools}
         self._permissions = permissions
         self._notify = notify
+        self._approve = approve
 
     def tool_specs(self) -> list[ToolSpec]:
         return [tool.spec for tool in self._tools.values()]
@@ -47,9 +54,12 @@ class Executor:
 
         request = prepared.request
         decision = self._permissions.decide(request)
-        if decision.kind != "allow":  # "ask" too, until there are approval prompts
-            reason = decision.reason or "approval is not available"
+        if decision.kind == "deny":
             # repr shows control characters instead of sending them to the terminal.
-            self._notify(f"Blocked {request.tool} on {request.path!r}: {reason}")
-            return ToolResult(reason, is_error=True)
+            self._notify(
+                f"Blocked {request.tool} on {request.path!r}: {decision.reason}"
+            )
+            return ToolResult(decision.reason, is_error=True)
+        if decision.kind == "ask" and not await self._approve(prepared.preview()):
+            return ToolResult(REJECTED, is_error=True)
         return await prepared.run()

@@ -4,18 +4,9 @@ import time
 from pathlib import Path
 
 import pytest
-from helpers import link, link_folder
+from helpers import HIDDEN_FILES, HIDDEN_FOLDERS, link, link_folder
 
 from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
-
-HIDDEN_FILES = [
-    *(".env", ".env.local", ".envrc", "a.pem", "a.key", "a.p12", "a.pfx", "a.jks"),
-    *("a.keystore", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc"),
-    *("_netrc", ".pgpass", ".pypirc", ".npmrc", ".git-credentials"),
-    *("credentials.json", "service-account-1.json", "secrets.toml"),
-    *("a.tfvars", "a.tfstate", ".git/config"),
-]
-HIDDEN_FOLDERS = [".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker"]
 
 windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows names")
 
@@ -209,6 +200,34 @@ def test_links_and_the_ignore_file(root: Path) -> None:
     assert status(root, "open/a.txt") == "hidden"
     assert status(root, "alias/a.txt") == "hidden"
     assert status(root, "src/a.txt") == "ok"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        *(".harnessignore", ".HarnessIgnore", ".harnessignore/a.txt"),
+        "src/../.harnessignore",
+    ],
+)
+def test_ignore_file_is_protected(root: Path, raw: str) -> None:
+    """C52"""
+    check = ProjectPaths(root).check(raw)
+    assert (check.status, check.protected) == ("ok", True)
+
+
+@pytest.mark.parametrize("raw", ["a.txt", "sub/.harnessignore", "."])
+def test_other_paths_are_not_protected(root: Path, raw: str) -> None:
+    assert not ProjectPaths(root).check(raw).protected
+
+
+def test_links_to_and_from_the_ignore_file_are_protected(root: Path) -> None:
+    """C52"""
+    (root / "rules.txt").touch()
+    link(root / ".harnessignore", root / "rules.txt")
+    link(root / "alias.txt", root / ".harnessignore")
+    paths = ProjectPaths(root)
+    for raw in (".harnessignore", "rules.txt", "alias.txt"):
+        assert paths.check(raw).protected, raw
 
 
 def test_ignore_file_is_read_once(root: Path) -> None:

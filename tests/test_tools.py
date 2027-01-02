@@ -5,7 +5,7 @@ import pytest
 from helpers import add_file, call_tool, folder_mode
 
 from harnesslite.paths import ProjectPaths
-from harnesslite.permissions import READ_TOOLS, Permissions
+from harnesslite.permissions import TOOL_RULES, Permissions
 from harnesslite.tools import ToolError, build_tools
 from harnesslite.tools.files import ReadFile
 from harnesslite.types import Limits, ToolRequest
@@ -18,7 +18,7 @@ def read(root: Path, **args: object) -> str:
 
 def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
     tools = build_tools(ProjectPaths(tmp_path), Limits())
-    assert {tool.spec.name for tool in tools} == READ_TOOLS
+    assert {tool.spec.name for tool in tools} == TOOL_RULES.keys()
 
 
 @pytest.mark.parametrize(
@@ -35,12 +35,26 @@ def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
         ("search_text", ".", "allow"),
         ("search_text", ".env", "deny"),
         ("search_text", "..", "deny"),
+        ("write_file", "a.txt", "ask"),
+        ("write_file", ".env", "deny"),
+        ("write_file", "../a.txt", "deny"),
+        ("read_file", ".harnessignore", "allow"),
+        ("write_file", ".harnessignore", "deny"),
         ("no_such_tool", "a.txt", "deny"),
     ],
 )
 def test_permissions(tmp_path: Path, tool: str, path: str, kind: str) -> None:
-    decision = Permissions(ProjectPaths(tmp_path)).decide(ToolRequest(tool, path))
-    assert decision.kind == kind
+    permissions = Permissions(ProjectPaths(tmp_path), user_present=True)
+    assert permissions.decide(ToolRequest(tool, path)).kind == kind
+
+
+@pytest.mark.parametrize(
+    ("tool", "kind"), [("read_file", "allow"), ("write_file", "deny")]
+)
+def test_permissions_without_a_user(tmp_path: Path, tool: str, kind: str) -> None:
+    """C32, C38"""
+    permissions = Permissions(ProjectPaths(tmp_path), user_present=False)
+    assert permissions.decide(ToolRequest(tool, "a.txt")).kind == kind
 
 
 @pytest.mark.parametrize(
