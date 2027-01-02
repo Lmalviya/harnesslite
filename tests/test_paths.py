@@ -302,9 +302,10 @@ def test_rule_with_many_wildcards_is_fast(root: Path) -> None:
     ("rule", "problem"),
     [
         ("docs\\a.txt", "backslashes"),
-        ("[[:digit:]].txt", "character classes"),
+        ("[[:digit:]].txt", "character classes.*Use a range"),
         *((rule, "from the project folder") for rule in ("!", "/", "./a", "../a")),
-        *((rule, "from the project folder") for rule in ("a//b", "//a", "a//", "a/.")),
+        ("a/.", "from the project folder"),
+        *((rule, 'Use a single "/"') for rule in ("a//b", "//a", "a//")),
         *((rule, "space before") for rule in (" a", "! a")),
         *((rule, "its own line") for rule in ("a # note", "a\t# note")),
         *((rule, "no matching") for rule in ("a[", "[a/b]")),
@@ -316,6 +317,14 @@ def test_bad_ignore_rule(root: Path, rule: str, problem: str) -> None:
     write_rules(root, f"ok.txt\n{rule}")
     with pytest.raises(IgnoreFileError, match=f"line 2: .*{problem}"):
         ProjectPaths(root)
+
+
+@pytest.mark.parametrize("rule", ["[!-A].txt", "[^-A].txt"])
+def test_dash_after_a_negation_is_not_a_range(root: Path, rule: str) -> None:
+    write_rules(root, rule)
+    assert status(root, "b.txt") == "hidden"
+    assert status(root, "a.txt") == "ok"
+    assert status(root, "-.txt") == "ok"
 
 
 def test_unreadable_ignore_file(root: Path) -> None:

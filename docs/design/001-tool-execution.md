@@ -39,7 +39,7 @@ Covers C13–C54, C80 and C94. Running an approved command is in [002: Commands]
 
 - `permissions` has its own list of tool names and how each is treated. A tool missing from the list is denied, so a new tool does nothing until someone decides its rule.
 - **Permission comes before preview.** A preview reads the target file, so a denied path must never get that far (C39, C43).
-- For `find_files`, `permissions` checks the part of the pattern before the first wildcard. Matches come only from the directory walker, so a later `..` cannot escape.
+- For `find_files`, `permissions` checks the part of the pattern before the first wildcard. The same accented name can be stored in two forms, so it also checks every path on disk that differs only in this, and denies the call if one is blocked. A folder that cannot be listed is an exception; see [Known risks](000-architecture.md#known-risks). Matches come only from the directory walker, so a later `..` cannot escape.
 - For bash, `permissions` splits the command with `shlex`, treating shell operators as separators, and passes each word to `word_is_hidden`, which expands `~`. If the quoting cannot be parsed, it splits on whitespace instead.
 - **No user present:** `cli` decides this once, from whether both input and output are terminals. `permissions` then denies what would otherwise be asked, so `approve` is never called.
 

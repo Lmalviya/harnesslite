@@ -27,6 +27,8 @@ WINDOWS_DEVICES = (
 IGNORE_FILE = ".harnessignore"
 BRACKETS = re.compile(r"\[[!^]?\]?[^]]*\]")  # such as "[a-c]" or "[^a]"
 
+PathStatus = Literal["ok", "outside", "hidden", "invalid"]
+
 
 class IgnoreFileError(Exception):
     """.harnessignore cannot be used, so its files would not be hidden."""
@@ -41,8 +43,19 @@ class IgnoreRule:
 
 @dataclass(frozen=True)
 class PathCheck:
-    status: Literal["ok", "outside", "hidden", "invalid"]
+    status: PathStatus
     real: Path
+
+
+@dataclass(frozen=True)
+class Spellings:
+    """The paths on disk that differ from a given path only in how accents are stored.
+
+    A path that is blocked partway ends at the blocked folder.
+    """
+
+    paths: tuple[Path, ...]
+    unreadable: Path | None = None  # the first folder that could not be searched
 
 
 def check_start_dir(cwd: Path, home: Path) -> str | None:
@@ -83,6 +96,32 @@ class ProjectPaths:
             return PathCheck("hidden", real)
         return PathCheck("ok", real)
 
+    def spellings(self, raw: str) -> Spellings:
+        """Find a relative path on disk, name by name and case-sensitively."""
+        found = Spellings((Path(),))
+        for part in Path(compose_accents(raw)).parts:
+            longer = self._spell_next(found.paths, part)
+            found = Spellings(longer.paths, found.unreadable or longer.unreadable)
+        return found
+
+    def _spell_next(self, folders: Sequence[Path], part: str) -> Spellings:
+        paths: list[Path] = []
+        unreadable = None
+        for folder in folders:
+            try:
+                paths.extend(self._spellings_in(folder, part))
+            except OSError:
+                unreadable = unreadable or folder
+        return Spellings(tuple(paths), unreadable)
+
+    def _spellings_in(self, folder: Path, part: str) -> list[Path]:
+        check = self.check(str(folder))
+        if check.status != "ok":
+            return [folder]  # not opened, so that the caller can deny it
+        if not os.path.isdir(check.real):
+            return []
+        return [folder / name for name in _names_like(check.real, part)]
+
     def _is_hidden_here(
         self, written_parts: Sequence[str], tidy_parts: tuple[str, ...], real: Path
     ) -> bool:
@@ -120,6 +159,23 @@ class ProjectPaths:
             if (is_folder or not rule.folders_only) and glob_matches(rule.parts, names):
                 ignored = rule.hides
         return ignored
+
+
+def _names_like(folder: Path, part: str) -> list[str]:
+    """Return the names in the folder that equal this composed name."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return _look_up(folder, part)
+    return sorted(name for name in names if compose_accents(name) == part)
+
+
+def _look_up(folder: Path, part: str) -> list[str]:
+    """Find a name in a folder that cannot be listed but may still be entered."""
+    for name in (part, unicodedata.normalize("NFD", part)):
+        if not _is_missing(folder / name):
+            return [name]
+    return []
 
 
 def _read_ignore_file(file: Path) -> str:
@@ -183,6 +239,8 @@ def parse_glob(pattern: str) -> tuple[str, ...]:
     if "***" in pattern:
         raise ValueError('"***" is not supported. Use "*" or "**".')
     parts = pattern.removeprefix("/").split("/")
+    if len(parts) > 1 and "" in parts:
+        raise ValueError('"//" is not supported. Use a single "/" between folders.')
     if any(part in ("", ".", "..") for part in parts):
         raise ValueError('write the path from the project folder, without "." or "..".')
     for part in parts:
@@ -204,14 +262,21 @@ def _negate_for_fnmatch(brackets: re.Match[str]) -> str:
 def _check_brackets(part: str) -> None:
     """Refuse brackets that fnmatch would read differently or never match."""
     if "[:" in part:
-        raise ValueError('character classes such as "[:digit:]" are not supported.')
+        raise ValueError(
+            'character classes such as "[:digit:]" are not supported. '
+            'Use a range, such as "[0-9]".'
+        )
     if "[" in BRACKETS.sub("", part):
         raise ValueError('"[" has no matching "]". To match "[" itself, write "[[]".')
     for group in BRACKETS.findall(part):
-        for first, last in re.findall("(.)-(.)", group[1:-1]):
+        characters = re.sub(r"^\[[!^]?", "", group)
+        for first, last in re.findall("(.)-(.)", characters[:-1]):
             # Rules are compared in lower case, which changes a range like A-z.
             if first > last or first.isupper() != last.isupper():
-                raise ValueError(f'the range "{first}-{last}" is not supported.')
+                raise ValueError(
+                    f'the range "{first}-{last}" is not supported. Use ranges that '
+                    'go upward in one case, such as "[A-Za-z]".'
+                )
 
 
 def glob_matches(parts: Sequence[str], names: Sequence[str]) -> bool:
@@ -247,6 +312,11 @@ def _is_windows_special(part: str) -> bool:
     """Whether Windows reads the name as a data stream or a device."""
     stem = part.split(".", maxsplit=1)[0]
     return ":" in part or _matches(_normalize(stem), WINDOWS_DEVICES)
+
+
+def compose_accents(text: str) -> str:
+    # The same accented letter can be stored as one character or as two.
+    return unicodedata.normalize("NFC", text)
 
 
 def _normalize(name: str) -> str:
