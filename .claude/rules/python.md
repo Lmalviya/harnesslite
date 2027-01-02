@@ -78,6 +78,7 @@ Other common cases:
 - Catch the narrowest exception, around the fewest lines.
 - Never ignore an error silently. Messages say what went wrong and what to do next.
 - Only `executor` may catch every exception, so that a bug in a tool does not end the run.
+- A safety check allows only the forms it knows, and blocks every other form.
 
 ## Comments
 
