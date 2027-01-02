@@ -24,7 +24,7 @@ from harnesslite.tools.base import (
     ToolError,
     existing_path,
 )
-from harnesslite.types import Limits, ToolRequest, ToolResult, ToolSpec
+from harnesslite.types import Limits, Preview, ToolRequest, ToolResult, ToolSpec
 
 # Noise rather than secrets, so they are left out but not blocked.
 SKIPPED_FOLDERS = frozenset(
@@ -169,7 +169,7 @@ class _PreparedList(PreparedCall):
     paths: ProjectPaths
     max_entries: int
 
-    async def run(self) -> ToolResult:
+    async def run(self, preview: Preview | None) -> ToolResult:
         name = self.request.path
         if not existing_path(self.paths, name).is_dir():
             raise ToolError(f"{name} is not a folder.")
@@ -251,7 +251,7 @@ class _PreparedFind(PreparedCall):
     paths: ProjectPaths
     max_files: int
 
-    async def run(self) -> ToolResult:
+    async def run(self, preview: Preview | None) -> ToolResult:
         walker = Walker(self.paths)
         files = self._matching_files(walker)
         lines, truncated = await _first_lines(files, self.max_files)
@@ -430,7 +430,7 @@ class _PreparedSearch(PreparedCall):
     paths: ProjectPaths
     limits: Limits
 
-    async def run(self) -> ToolResult:
+    async def run(self, preview: Preview | None) -> ToolResult:
         walker = Walker(self.paths)
         searcher = FileSearcher(
             self.expression, self.paths, self.limits.search_line_chars

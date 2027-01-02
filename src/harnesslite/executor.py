@@ -73,15 +73,20 @@ class Executor:
                 Denial(request.tool, request.path, "rule", decision.reason)
             )
             return ToolResult(decision.reason, is_error=True)
-        if decision.kind == "ask" and not await self._approve(prepared.preview()):
-            self._record_denial(Denial(request.tool, request.path, "user"))
-            return ToolResult(REJECTED, is_error=True)
-        result = await prepared.run()
+        preview = None
+        if decision.kind == "ask":
+            preview = prepared.preview()
+            if not await self._approve(preview):
+                self._record_denial(Denial(request.tool, request.path, "user"))
+                return ToolResult(REJECTED, is_error=True)
+        result = await prepared.run(preview)
         if _is_change(request.tool) and not result.is_error:
             self._record_changed_file(request.path)
         return result
 
     def _record_changed_file(self, path: str) -> None:
+        if path in self.facts.files_changed:
+            return
         files = (*self.facts.files_changed, path)
         self.facts = replace(self.facts, files_changed=files)
 

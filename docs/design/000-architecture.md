@@ -266,6 +266,13 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 - **Answers typed early:** a full `yes` and Enter typed before a prompt appears still answers it.
 - **Huge files without line breaks:** `search_text` reads line by line, so it loads such a file into memory whole.
 - **Partly written file:** if writing a new file fails and the part already written cannot be deleted either, that part stays and the facts do not list it.
+- **Windows permissions of a replaced file:** permissions set on a single file are lost when it is replaced, and it gets those of its folder. A file that was stricter than its folder becomes more open.
+- **Change just before a file is replaced:** a change made between the last comparison and the replacement is lost.
+- **Crash while replacing a file:** the old file stays whole, but a temporary file named `.harnesslite-...` can stay beside it.
+- **Hard links to a replaced file:** the other names keep the old content.
+- **Byte order mark:** replacing a file drops the invisible mark at its start, unless the model writes it again. The prompt says so.
+- **Owner of a replaced file on macOS and Linux:** the file can get the owner and group of the user who runs harnesslite, and it loses access lists and extended attributes. For example, a file replaced by root in a container can then belong to root.
+- **Replacing a very large file:** there is no size limit. The whole file is read and shown in the prompt, which can take a long time and much memory.
 
 ## Feature designs
 

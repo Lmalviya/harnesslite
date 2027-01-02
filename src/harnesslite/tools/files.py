@@ -5,6 +5,9 @@ import codecs
 import difflib
 import io
 import os
+import shutil
+import stat
+import tempfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -26,6 +29,7 @@ from harnesslite.tools.base import (
 from harnesslite.types import Limits, Preview, ToolRequest, ToolResult, ToolSpec
 
 PIECES_PER_PAUSE = 10_000
+BYTE_ORDER_MARK = "\ufeff"
 
 
 class ReadFileArguments(Arguments):
@@ -61,7 +65,7 @@ class _PreparedRead(PreparedCall):
     paths: ProjectPaths
     limits: Limits
 
-    async def run(self) -> ToolResult:
+    async def run(self, preview: Preview | None) -> ToolResult:
         name = self.arguments.path
         try:
             with self._real_path().open("rb") as file:
@@ -170,8 +174,8 @@ class WriteFile:
         self._paths = paths
         self.spec = ToolSpec(
             "write_file",
-            "Create a text file in the project, with any missing folders. "
-            "The user must approve it. An existing file cannot be replaced.",
+            "Create a text file in the project, with any missing folders, or replace "
+            "the whole content of an existing one. The user must approve it.",
             WriteFileArguments.model_json_schema(),
         )
 
@@ -194,10 +198,19 @@ class _PreparedWrite(PreparedCall):
     def preview(self) -> Preview:
         name = self.request.path
         path = real_path(self.paths, name)
-        if os.path.lexists(path):
-            raise ToolError(f"{name} already exists, and cannot be replaced.")
+        before = _current_content(path, name)
         self.previewed_path = path
-        return Preview(self._link_note(path) + _new_file_diff(name, self.content))
+        return Preview(self._link_note(path) + self._diff(before), before)
+
+    def _diff(self, before: bytes | None) -> str:
+        name = self.request.path
+        if before is None:
+            return _new_file_diff(name, self.content)
+        old_text = _decode_text(before, name)
+        new_text = _match_line_endings(self.content, before)
+        if new_text == old_text:
+            raise ToolError(f"{name} already has this content, so nothing was done.")
+        return _replacement_diff(name, old_text, new_text)
 
     def _link_note(self, path: Path) -> str:
         """Say where the file will really be, if the path does not show it."""
@@ -207,17 +220,68 @@ class _PreparedWrite(PreparedCall):
             return ""
         return f"{name!r} leads to {real_name.as_posix()!r}\n"
 
-    async def run(self) -> ToolResult:
+    async def run(self, preview: Preview | None) -> ToolResult:
         name = self.request.path
         path = real_path(self.paths, name)
-        if path != self.previewed_path:
+        if preview is None or path != self.previewed_path:
             raise ToolError(PATH_CHANGED)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise ToolError(f"{name} cannot be created: {error.strerror}") from None
-        _write_new_file(path, name, self.content.encode())
-        return ToolResult(f"Created {name}.")
+        if _current_content(path, name) != preview.before:
+            raise _changed_meanwhile(name)
+        if preview.before is None:
+            _create_file(path, name, self.content.encode())
+            return ToolResult(f"Created {name}.")
+        new_text = _match_line_endings(self.content, preview.before)
+        _replace_file(path, name, new_text.encode())
+        return ToolResult(f"Replaced {name}.")
+
+
+def _current_content(path: Path, name: str) -> bytes | None:
+    """Read a file that may be replaced. None means that it does not exist."""
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ToolError(f"{name} is not a file.")
+        # Replacing needs only the folder's permission on macOS and Linux.
+        if not os.access(path, os.W_OK):
+            raise ToolError(f"{name} is read-only, so it cannot be replaced.")
+        return path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        raise ToolError(f"{name} cannot be read: {error.strerror}") from None
+
+
+def _changed_meanwhile(name: str) -> ToolError:
+    return ToolError(
+        f"{name} was changed, created or deleted while the user was deciding, "
+        "so nothing was written. Read it again before you continue."
+    )
+
+
+def _decode_text(content: bytes, name: str) -> str:
+    try:
+        text = content.decode()
+    except UnicodeDecodeError:
+        text = None
+    if text is None or "\0" in text:
+        raise ToolError(f"{name} is not a UTF-8 text file, so it cannot be replaced.")
+    return text
+
+
+def _match_line_endings(text: str, before: bytes) -> str:
+    """Use the most common line ending of the file that is replaced."""
+    if b"\n" not in before:
+        return text
+    unix_text = text.replace("\r\n", "\n")
+    windows_endings, unix_endings = _count_line_endings(before)
+    if windows_endings > unix_endings:
+        return unix_text.replace("\n", "\r\n")
+    return unix_text
+
+
+def _count_line_endings(content: bytes) -> tuple[int, int]:
+    """Return how many Windows and how many Unix line endings there are."""
+    windows_endings = content.count(b"\r\n")
+    return windows_endings, content.count(b"\n") - windows_endings
 
 
 def _new_file_diff(name: str, content: str) -> str:
@@ -225,20 +289,54 @@ def _new_file_diff(name: str, content: str) -> str:
     shown_name = repr(name)
     if not content:
         return f"{shown_name}\nThe new file is empty.\n"
-    # Unlike splitlines(), splits only at "\n". Nothing is added to the last line,
-    # because a "\r" at its end would then look like an ordinary line ending.
-    lines = list(io.StringIO(content))
+    # Nothing is added to the last line, because a "\r" at its end would then look
+    # like an ordinary line ending.
+    lines = _split_lines(content)
     return "".join(difflib.unified_diff([], lines, "(new file)", shown_name))
+
+
+def _replacement_diff(name: str, before: str, after: str) -> str:
+    old_lines, new_lines = _split_lines(before), _split_lines(after)
+    diff = difflib.unified_diff(old_lines, new_lines, repr(name), repr(name))
+    return _invisible_changes(before, after) + "".join(map(_end_line, diff))
+
+
+def _invisible_changes(before: str, after: str) -> str:
+    """Name the changes that make a removed and an added line look the same."""
+    notes = ""
+    windows_endings, unix_endings = _count_line_endings(before.encode())
+    if windows_endings and unix_endings:  # the new text has only one kind
+        notes += "Line endings also change.\n"
+    if before.startswith(BYTE_ORDER_MARK) != after.startswith(BYTE_ORDER_MARK):
+        notes += "The invisible byte order mark also changes.\n"
+    return notes
+
+
+def _split_lines(text: str) -> list[str]:
+    # Unlike splitlines(), splits only at "\n".
+    return list(io.StringIO(text))
+
+
+def _end_line(line: str) -> str:
+    """Keep the next line of the diff from continuing on this one."""
+    if line.endswith("\n"):
+        return line
+    return f"{line} [no line break at end]\n"
+
+
+def _create_file(path: Path, name: str, content: bytes) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ToolError(f"{name} cannot be created: {error.strerror}") from None
+    _write_new_file(path, name, content)
 
 
 def _open_new(path: Path, name: str) -> BinaryIO:
     try:
         return path.open("xb")
     except FileExistsError:
-        raise ToolError(
-            f"{name} was created while the user was deciding, so it was not "
-            "written. Read it before you continue."
-        ) from None
+        raise _changed_meanwhile(name) from None
     except OSError as error:
         raise ToolError(f"{name} cannot be created: {error.strerror}") from None
 
@@ -251,3 +349,18 @@ def _write_new_file(path: Path, name: str, content: bytes) -> None:
     except OSError as error:
         path.unlink(missing_ok=True)  # do not leave half a file
         raise ToolError(f"{name} cannot be written: {error.strerror}") from None
+
+
+def _replace_file(path: Path, name: str, content: bytes) -> None:
+    try:
+        # In the same folder, because a file cannot be moved atomically between disks.
+        handle, temporary = tempfile.mkstemp(prefix=".harnesslite-", dir=path.parent)
+        try:
+            with open(handle, "wb") as file:
+                file.write(content)
+            shutil.copymode(path, temporary)
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    except OSError as error:
+        raise ToolError(f"{name} cannot be replaced: {error.strerror}") from None

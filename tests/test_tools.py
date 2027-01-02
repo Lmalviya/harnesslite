@@ -13,7 +13,7 @@ from harnesslite.types import Limits, ToolRequest
 
 def read(root: Path, **args: object) -> str:
     tool = ReadFile(ProjectPaths(root), Limits())
-    return asyncio.run(tool.validate({"path": "a.txt", **args}).run()).text
+    return asyncio.run(tool.validate({"path": "a.txt", **args}).run(None)).text
 
 
 def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
