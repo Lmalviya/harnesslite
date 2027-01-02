@@ -18,7 +18,7 @@ from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
 from harnesslite.report import make_exact, make_visible, render
-from harnesslite.tools import build_tools
+from harnesslite.tools import BASH_MISSING, build_tools, find_bash
 from harnesslite.types import Facts, Limits, Outcome, Preview, ProviderError
 
 EXIT_OK = 0
@@ -64,18 +64,13 @@ def run(
         show(make_exact(preview.text), sys.stdout)
         return ask is not None and await ask()
 
-    try:
-        cwd = Path.cwd()
-        problem = check_start_dir(cwd, Path.home())
-    except (OSError, RuntimeError) as error:
-        show(f"Error: cannot check the current and home folders: {error}", sys.stderr)
-        return EXIT_FAILURE
+    problem = _start_problem()
     if problem:
-        show(f"Error: harnesslite cannot start here. {problem}", sys.stderr)
+        show(f"Error: {problem}", sys.stderr)
         return EXIT_FAILURE
     try:
         config = load(Flags(args.api_url, args.model, args.max_turns), env)
-        paths = ProjectPaths(cwd)
+        paths = ProjectPaths(Path.cwd())
         executor = Executor(
             build_tools(paths, Limits()),
             Permissions(paths, user_present=ask is not None),
@@ -102,6 +97,17 @@ def main() -> None:
     user_present = _is_terminal(sys.stdin) and _is_terminal(sys.stdout)
     ask = ask_user if user_present else None
     sys.exit(run(sys.argv[1:], os.environ, ask=ask))
+
+
+def _start_problem() -> str | None:
+    """Say why harnesslite must not start, or return None."""
+    try:
+        problem = check_start_dir(Path.cwd(), Path.home())
+    except (OSError, RuntimeError) as error:
+        return f"cannot check the current and home folders: {error}"
+    if problem:
+        return f"harnesslite cannot start here. {problem}"
+    return None if find_bash() else BASH_MISSING
 
 
 def _is_terminal(stream: TextIO | None) -> bool:

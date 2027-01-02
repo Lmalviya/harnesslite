@@ -23,8 +23,10 @@ Two rules carry most of the safety:
 | `httpx` | Async HTTP with control over timeouts, retries and error handling |
 | `prompt_toolkit` | Prompts that can be withdrawn while waiting, on all platforms; line editing for chat |
 | `pydantic` | One model per tool gives both its schema and its validation; also validates the config |
+| `pywin32` | Windows only: ends a command with all its children, through a job object |
+| `psutil` | Windows only: resumes a process that was started suspended |
 
-The standard library covers the rest: `argparse`, `tomllib`, `difflib`, `fnmatch`, `re`, `shlex` and `ctypes`.
+The standard library covers the rest: `argparse`, `tomllib`, `difflib`, `fnmatch`, `re` and `shlex`.
 
 Development only:
 
@@ -34,6 +36,7 @@ Development only:
 | `ruff` | Linting and formatting in one fast tool |
 | `mypy` | Checks that the data passed between modules matches |
 | `pytest` | Test runner |
+| `types-pywin32`, `types-psutil` | Types for `mypy`. `typings/` corrects one that is wrong. |
 
 ## Modules
 
@@ -227,11 +230,11 @@ Exit codes in one-shot mode: 0 finished, 1 failure, 2 usage error, 3 turn limit,
 
 | Topic | macOS and Linux | Windows |
 | --- | --- | --- |
-| Finding bash | `/bin/bash`, then `PATH`. If missing, does not start. | Git for Windows registry entry, the folder of `git.exe`, then standard install folders. Never `bash` from `PATH`, which may be WSL. |
-| Ending a process tree | New session per command; signal its process group | Job object through `ctypes`. The process starts suspended, joins the job, then resumes, so no child escapes. |
+| Finding bash | `/bin/bash`, then `PATH`. If missing, does not start. | Git for Windows registry entry, the folder of `git.exe`, then standard install folders. The folder must contain `git-bash.exe`, which Cygwin and MSYS2 lack. Never `bash` from `PATH`, which may be WSL. |
+| Ending a process tree | New session per command; signal its process group | Job object through `pywin32`. The process starts suspended, joins the job, then `psutil` resumes it, so no child escapes. |
 | Path aliases | Case and Unicode composition | Also trailing dots and spaces, short names, data streams and device names |
 
-The Windows process method was tried with Git Bash on Python 3.13: ending the job also ended a background child.
+The Windows process method was tried with Git Bash on Python 3.11 and 3.13: ending the job also ended a background child. `psutil` is needed because Python discards the handle that `pywin32` would need to resume a process. Both packages are installed only on Windows.
 
 ## Testing strategy
 
@@ -256,7 +259,9 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 | `pathspec` for `.harnessignore` | An earlier `!` rule could cancel a later one and reveal a hidden folder. `paths` has a small matcher instead, tested with results taken from git. Tried again on 2027-01-02: it still showed files that git ignores, and a rule with 10 wildcards took 7 seconds. |
 | `wcmatch` for glob patterns | Works, but would replace only about 30 finished lines and add two packages. Reconsider it if patterns need more features. |
 | `PurePath.full_match` for glob patterns | Needs Python 3.13, and a pattern with many wildcards did not finish in 15 seconds |
-| `psutil` for ending process trees | With Git Bash on Windows, a child process kept running in all three trials |
+| `psutil` for ending process trees | With Git Bash on Windows, a child process kept running in all three trials. It is used only to resume a process. |
+| `ctypes` for the job object | `pywin32` does the same with code that is easier to read |
+| `shutil.which` for finding git and bash | On Windows it looks in the current folder first, so a project could supply its own program |
 | `rich` | A second UI dependency whose markup must be kept away from untrusted text |
 
 ## Known risks
@@ -277,10 +282,13 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 - **Long diff of a repetitive file:** two changes far apart in a file with many repeated lines can give a long diff. It is still complete.
 - **Characters that stay invisible in the prompt:** Python counts a few as printable, such as the emoji style mark U+FE0F, so they are not shown as codes.
 - **Codes typed as text:** in the prompt, an invisible character looks the same as its code written out, such as `\u200b`.
+- **Child that leaves its group on macOS and Linux:** a program that deliberately starts its own session keeps running after its command ends.
+- **Child of another user on macOS and Linux:** if a command starts a program as another user, for example with `sudo`, harnesslite may not be allowed to end it. It reports this only if bash itself is still running.
+- **Git installed in an unusual way on Windows:** if Git is not recorded in the registry, not in a standard folder, and `git.exe` on `PATH` is only a small launcher, as with Scoop, Git Bash is not found and harnesslite does not start.
 
 ## Feature designs
 
 | Design | Status |
 | --- | --- |
 | [001: Tool execution](001-tool-execution.md) | Approved |
-| [002: Commands](002-commands.md) | Draft |
+| [002: Commands](002-commands.md) | Approved |
