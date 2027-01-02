@@ -116,7 +116,7 @@ class ProjectPaths:
     def _is_ignored_itself(self, names: Sequence[str], is_folder: bool) -> bool:
         ignored = False
         for rule in self._ignore_rules:  # the last rule that matches decides
-            if (is_folder or not rule.folders_only) and _rule_matches(rule, names):
+            if (is_folder or not rule.folders_only) and glob_matches(rule.parts, names):
                 ignored = rule.hides
         return ignored
 
@@ -161,35 +161,37 @@ def _parse_rules(text: str) -> list[IgnoreRule]:
 def _parse_rule(line: str) -> IgnoreRule:
     """Read one rule. Refuse any that would not hide what its author expects."""
     text = line.removeprefix("!")
-    _check_syntax(text)
-    path = text.removesuffix("/")
-    parts = path.removeprefix("/").split("/")
-    if any(part in ("", ".", "..") for part in parts):
-        raise ValueError('write the path from the project folder, without "." or "..".')
-    for part in parts:
-        _check_brackets(part)
-    if "/" not in path:
-        parts.insert(0, "**")  # a single name matches in every folder
-    if parts[-1] == "**":
-        parts.append("*")  # everything inside, but not the folder itself
+    if text[:1].isspace():
+        raise ValueError("remove the space before the rule.")
+    if re.search(r"\s#", text):
+        raise ValueError("put the comment on its own line.")
     return IgnoreRule(
-        # fnmatch knows only "!" for "none of these characters".
-        parts=tuple(_lower(part).replace("[^", "[!") for part in parts),
+        parts=tuple(_lower(part) for part in parse_glob(text.removesuffix("/"))),
         folders_only=text.endswith("/"),
         hides=not line.startswith("!"),
     )
 
 
-def _check_syntax(text: str) -> None:
-    """Refuse what other tools accept in a rule, or what is likely a mistake."""
-    if "\\" in text:
+def parse_glob(pattern: str) -> tuple[str, ...]:
+    """Split a pattern into patterns for one name each, or "**" for any folders.
+
+    A slash at the start ties a single name to the project folder.
+    """
+    if "\\" in pattern:
         raise ValueError('backslashes are not supported. Use "/" between folders.')
-    if text[:1].isspace():
-        raise ValueError("remove the space before the rule.")
-    if re.search(r"\s#", text):
-        raise ValueError("put the comment on its own line.")
-    if "***" in text:
+    if "***" in pattern:
         raise ValueError('"***" is not supported. Use "*" or "**".')
+    parts = pattern.removeprefix("/").split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError('write the path from the project folder, without "." or "..".')
+    for part in parts:
+        _check_brackets(part)
+    if "/" not in pattern:
+        parts.insert(0, "**")  # a single name matches in every folder
+    if parts[-1] == "**":
+        parts.append("*")  # everything inside, but not the folder itself
+    # fnmatch knows only "!" for "none of these characters".
+    return tuple(part.replace("[^", "[!") for part in parts)
 
 
 def _check_brackets(part: str) -> None:
@@ -198,7 +200,7 @@ def _check_brackets(part: str) -> None:
         raise ValueError('character classes such as "[:digit:]" are not supported.')
     brackets = re.compile(r"\[[!^]?\]?[^]]*\]")
     if "[" in brackets.sub("", part):
-        raise ValueError('"[" has no matching "]".')
+        raise ValueError('"[" has no matching "]". To match "[" itself, write "[[]".')
     for group in brackets.findall(part):
         for first, last in re.findall("(.)-(.)", group[1:-1]):
             # Rules are compared in lower case, which changes a range like A-z.
@@ -206,10 +208,10 @@ def _check_brackets(part: str) -> None:
                 raise ValueError(f'the range "{first}-{last}" is not supported.')
 
 
-def _rule_matches(rule: IgnoreRule, names: Sequence[str]) -> bool:
-    """Whether the rule matches this exact path, not only a folder above it."""
+def glob_matches(parts: Sequence[str], names: Sequence[str]) -> bool:
+    """Whether the pattern matches this exact path, not only a folder above it."""
     reached = {0}  # how many names the parts so far can cover
-    for part in rule.parts:
+    for part in parts:
         if not reached:
             return False
         if part == "**":

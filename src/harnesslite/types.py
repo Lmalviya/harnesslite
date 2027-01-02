@@ -66,6 +66,7 @@ class Limits:
     read_bytes: int = 50 * 1024
     list_depth: int = 2
     list_entries: int = 300
+    find_results: int = 200
 
 
 class ProviderError(Exception):

@@ -29,6 +29,8 @@ def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
         ("list_directory", ".", "allow"),
         ("list_directory", ".aws", "deny"),
         ("list_directory", "..", "deny"),
+        ("find_files", ".", "allow"),
+        ("find_files", ".aws", "deny"),
         ("no_such_tool", "a.txt", "deny"),
     ],
 )
