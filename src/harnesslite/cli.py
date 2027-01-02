@@ -17,7 +17,7 @@ from harnesslite.executor import Executor
 from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
-from harnesslite.report import make_visible, render
+from harnesslite.report import make_exact, make_visible, render
 from harnesslite.tools import build_tools
 from harnesslite.types import Facts, Limits, Outcome, Preview, ProviderError
 
@@ -61,7 +61,7 @@ def run(
 
     async def approve(preview: Preview) -> bool:
         # Not stderr, which may be redirected while a user is present.
-        show(preview.text, sys.stdout)
+        show(make_exact(preview.text), sys.stdout)
         return ask is not None and await ask()
 
     try:

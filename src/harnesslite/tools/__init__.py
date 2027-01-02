@@ -2,7 +2,7 @@
 
 from harnesslite.paths import ProjectPaths
 from harnesslite.tools.base import PreparedCall, Tool, ToolError
-from harnesslite.tools.files import ReadFile, WriteFile
+from harnesslite.tools.files import EditFile, ReadFile, WriteFile
 from harnesslite.tools.search import FindFiles, ListDirectory, SearchText
 from harnesslite.types import Limits
 
@@ -16,4 +16,5 @@ def build_tools(paths: ProjectPaths, limits: Limits) -> list[Tool]:
         FindFiles(paths, limits),
         SearchText(paths, limits),
         WriteFile(paths),
+        EditFile(paths),
     ]

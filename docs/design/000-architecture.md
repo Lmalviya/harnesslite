@@ -111,6 +111,7 @@ class Executor:
 
 # report
 def make_visible(text: str) -> str                            # shows control characters
+def make_exact(text: str) -> str                              # also invisible ones, for approval
 def render(facts: Facts, outcome: Outcome) -> str
 
 # agent
@@ -270,9 +271,12 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 - **Change just before a file is replaced:** a change made between the last comparison and the replacement is lost.
 - **Crash while replacing a file:** the old file stays whole, but a temporary file named `.harnesslite-...` can stay beside it.
 - **Hard links to a replaced file:** the other names keep the old content.
-- **Byte order mark:** replacing a file drops the invisible mark at its start, unless the model writes it again. The prompt says so.
+- **Byte order mark:** replacing a file drops the invisible mark at its start, unless the model writes it again. The prompt shows it as `\ufeff` on the removed line.
 - **Owner of a replaced file on macOS and Linux:** the file can get the owner and group of the user who runs harnesslite, and it loses access lists and extended attributes. For example, a file replaced by root in a container can then belong to root.
-- **Replacing a very large file:** there is no size limit. The whole file is read and shown in the prompt, which can take a long time and much memory.
+- **Replacing or editing a very large file:** there is no size limit. The whole file is read and shown in the prompt, which can take a long time and much memory.
+- **Long diff of a repetitive file:** two changes far apart in a file with many repeated lines can give a long diff. It is still complete.
+- **Characters that stay invisible in the prompt:** Python counts a few as printable, such as the emoji style mark U+FE0F, so they are not shown as codes.
+- **Codes typed as text:** in the prompt, an invisible character looks the same as its code written out, such as `\u200b`.
 
 ## Feature designs
 

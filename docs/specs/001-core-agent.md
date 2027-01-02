@@ -191,7 +191,7 @@ The facts never depend on what the model says. If work stops early, for example 
 
 ### Displayed text
 
-Control characters in diffs, commands, file paths and model-written text are shown visibly, so they cannot disguise a prompt or the report. Tabs and ordinary line endings are displayed normally.
+Control characters in diffs, commands, file paths and model-written text are shown visibly, so they cannot disguise a prompt or the report. Tabs and ordinary line endings are displayed normally. The approval prompt also shows invisible characters and unusual spaces, such as a zero-width space, as codes. Elsewhere they stay as they are, because some emoji and languages need them.
 
 ## Edge cases and error handling
 

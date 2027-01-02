@@ -225,31 +225,6 @@ def test_missing_last_line_break_is_shown(tmp_path: Path) -> None:
     assert previews[0].text.endswith(shown)
 
 
-@pytest.mark.parametrize(
-    ("before", "content", "notes"),
-    [
-        (b"a\r\nb\n", "a\nc\n", "Line endings also change.\n"),
-        (b"\xef\xbb\xbfa\n", "a\n", "The invisible byte order mark also changes.\n"),
-        (b"a\n", "\ufeffa\n", "The invisible byte order mark also changes.\n"),
-        (b"a\r\nb\r\n", "a\nc\n", ""),
-    ],
-    ids=["mixed line endings", "mark removed", "mark added", "nothing invisible"],
-)
-def test_preview_mentions_invisible_changes(
-    tmp_path: Path, before: bytes, content: str, notes: str
-) -> None:
-    """C33"""
-    (tmp_path / "a.txt").write_bytes(before)
-    previews: list[Preview] = []
-
-    def reject(preview: Preview) -> bool:
-        previews.append(preview)
-        return False
-
-    write(tmp_path, "a.txt", content, reject)
-    assert previews[0].text.startswith(f"{notes}--- 'a.txt'\n")
-
-
 def test_link_stays_when_its_target_is_replaced(tmp_path: Path) -> None:
     add_file(tmp_path / "real.txt")
     link(tmp_path / "alias.txt", tmp_path / "real.txt")
