@@ -34,6 +34,20 @@ def test_key_comes_from_environment_and_is_not_in_repr() -> None:
     assert "sk-secret" not in repr(config)
 
 
+@pytest.mark.parametrize("char", ["\n", "\r", "\0", "\t", "\x1b", "é", "\u200b"])
+def test_key_with_a_forbidden_character_is_refused_but_not_shown(char: str) -> None:
+    """C73"""
+    with pytest.raises(ConfigError, match="HARNESSLITE_API_KEY") as error:
+        load(Flags(), {**ENV, "HARNESSLITE_API_KEY": f"sk-one{char}sk-two"})
+    assert "sk-" not in str(error.value)
+    assert char not in str(error.value)
+
+
+def test_line_break_after_the_key_is_removed() -> None:
+    config = load(Flags(), {**ENV, "HARNESSLITE_API_KEY": "sk-secret\r\n"})
+    assert config.api_key == "sk-secret"
+
+
 @pytest.mark.parametrize(
     ("flag", "env", "expected"),
     [

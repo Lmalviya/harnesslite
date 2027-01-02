@@ -114,6 +114,11 @@ def test_invalid_path(root: Path) -> None:
     assert status(root, "a\0b") != "ok"
 
 
+@pytest.mark.parametrize("raw", ["a\0b", "\0", ".env\0", "../x\0", "sub/\0/../a.txt"])
+def test_path_with_a_nul_is_invalid(root: Path, raw: str) -> None:
+    assert status(root, raw) == "invalid"
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [

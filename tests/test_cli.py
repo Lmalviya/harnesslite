@@ -62,6 +62,19 @@ def test_key_is_never_printed(
     assert "[API key]" in output.out + output.err
 
 
+def test_key_with_a_line_break_stops_the_start(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """C73"""
+    provider = FakeProvider("Hi")
+    env = {"HARNESSLITE_API_KEY": f"{KEY}\nsk-second"}
+    assert run(ARGS, env, lambda config: provider) == 1
+    assert not provider.requests
+    output = capsys.readouterr()
+    assert "HARNESSLITE_API_KEY" in output.err
+    assert "sk-" not in output.out + output.err
+
+
 def test_interrupt() -> None:
     class Interrupted:
         async def complete(
