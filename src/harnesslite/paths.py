@@ -25,6 +25,7 @@ WINDOWS_DEVICES = (
     *("com[0-9¹²³]", "lpt[0-9¹²³]"),
 )
 IGNORE_FILE = ".harnessignore"
+BRACKETS = re.compile(r"\[[!^]?\]?[^]]*\]")  # such as "[a-c]" or "[^a]"
 
 
 class IgnoreFileError(Exception):
@@ -190,18 +191,23 @@ def parse_glob(pattern: str) -> tuple[str, ...]:
         parts.insert(0, "**")  # a single name matches in every folder
     if parts[-1] == "**":
         parts.append("*")  # everything inside, but not the folder itself
-    # fnmatch knows only "!" for "none of these characters".
-    return tuple(part.replace("[^", "[!") for part in parts)
+    return tuple(BRACKETS.sub(_negate_for_fnmatch, part) for part in parts)
+
+
+def _negate_for_fnmatch(brackets: re.Match[str]) -> str:
+    # fnmatch knows only "!" for "none of these characters". Elsewhere in the
+    # brackets, "^" is an ordinary character.
+    group = brackets[0]
+    return "[!" + group[2:] if group.startswith("[^") else group
 
 
 def _check_brackets(part: str) -> None:
     """Refuse brackets that fnmatch would read differently or never match."""
     if "[:" in part:
         raise ValueError('character classes such as "[:digit:]" are not supported.')
-    brackets = re.compile(r"\[[!^]?\]?[^]]*\]")
-    if "[" in brackets.sub("", part):
+    if "[" in BRACKETS.sub("", part):
         raise ValueError('"[" has no matching "]". To match "[" itself, write "[[]".')
-    for group in brackets.findall(part):
+    for group in BRACKETS.findall(part):
         for first, last in re.findall("(.)-(.)", group[1:-1]):
             # Rules are compared in lower case, which changes a range like A-z.
             if first > last or first.isupper() != last.isupper():

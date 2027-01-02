@@ -30,6 +30,7 @@ SKIPPED_FOLDERS = frozenset(
         *(".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"),
     }
 )
+MAX_NAMED_UNREADABLE = 10
 
 
 @dataclass(frozen=True)
@@ -123,8 +124,11 @@ def _format(lines: list[str], truncation_note: str | None, walker: Walker) -> st
         notes.append(f"[Hidden items omitted: {walker.hidden}]")
     notes.extend(
         f"[{_path_text(folder, is_folder=True)} could not be opened.]"
-        for folder in walker.unreadable
+        for folder in walker.unreadable[:MAX_NAMED_UNREADABLE]
     )
+    unnamed = len(walker.unreadable) - MAX_NAMED_UNREADABLE
+    if unnamed > 0:
+        notes.append(f"[Other folders that could not be opened: {unnamed}]")
     return "\n".join(lines + notes)
 
 
@@ -270,8 +274,13 @@ class _PreparedFind:
             depth = sys.maxsize
         async for entry in walker.walk(start, depth):
             names = [_compose(name) for name in entry.path.parts]
-            if not entry.is_folder and glob_matches(self.parts, names):
+            if glob_matches(self.parts, names) and self._is_file(entry.path):
                 yield entry
+
+    def _is_file(self, path: Path) -> bool:
+        # A link that leads nowhere is neither a file nor a folder.
+        check = self.paths.check(str(path))
+        return check.status == "ok" and os.path.isfile(check.real)
 
     def _start_folder(self) -> Path | None:
         """Return the folder as it is named on disk, or None if there is none.
