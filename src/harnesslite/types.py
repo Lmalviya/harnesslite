@@ -95,6 +95,7 @@ class Limits:
     find_results: int = 200
     search_matches: int = 100
     search_line_chars: int = 500
+    command_bytes: int = 30 * 1024
 
 
 class ProviderError(Exception):

@@ -43,6 +43,19 @@ def test_request_failure(capsys: pytest.CaptureFixture[str]) -> None:
     assert output.err == f"{NOTHING_DONE}Error: unreachable\n"
 
 
+def test_missing_bash_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C1, C3"""
+    monkeypatch.setattr(cli, "find_bash", lambda: None)
+    provider = FakeProvider("Hi")
+    assert run(ARGS, {}, lambda config: provider) == 1
+    assert not provider.requests
+    error = capsys.readouterr().err
+    assert ("Git Bash" if sys.platform == "win32" else "bash") in error
+    assert "is required" in error
+
+
 def test_missing_setting(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["-p", "Hi"], {}) == 1
     assert "HARNESSLITE_API_URL" in capsys.readouterr().err
