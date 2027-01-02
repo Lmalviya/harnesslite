@@ -1,5 +1,6 @@
 """Decides where a path really leads and whether the agent may use it."""
 
+import glob
 import os
 import re
 import unicodedata
@@ -28,12 +29,21 @@ IGNORE_FILE = ".harnessignore"
 BRACKETS = re.compile(r"\[[!^]?\]?[^]]*\]")  # such as "[a-c]" or "[^a]"
 WORD_PARTS = re.compile("[=@:,]")  # what can join a path to other text
 GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=[/\\]|$)")
+WILDCARD = re.compile(r"[*?\[]")
+FOLDER_AND_BACK = re.compile(r"[^/.][^/]*/+\.\.(/|$)")  # such as "build/.."
+ESCAPED = re.compile(r"\[([*?\[])\]")  # what glob.escape makes of a special character
+MAX_MATCHES = 2000  # for one wildcard, so that a wide one does not take minutes
+MAX_SEARCHED = 20_000  # files and folders, before a search counts as too large
 
 PathStatus = Literal["ok", "outside", "hidden", "invalid"]
 
 
 class IgnoreFileError(Exception):
     """.harnessignore cannot be used, so its files would not be hidden."""
+
+
+class TooManyMatchesError(Exception):
+    """A wildcard covers too many names to check each of them."""
 
 
 @dataclass(frozen=True)
@@ -103,16 +113,95 @@ class ProjectPaths:
         is_network_path = path.drive.startswith("\\\\")
         return is_network_path and path.drive.casefold() != self._root.drive.casefold()
 
-    def word_is_hidden(self, word: str, folder: str = "") -> bool:
+    def word_is_hidden(self, pattern: str, folder: str = "") -> bool:
         """Whether a word of a command names a hidden file, in or outside the project.
 
-        The name can start from the project folder or from the given folder.
+        Both are patterns as for glob. The name can start from the project folder or
+        from the given folder.
         """
-        return any(self._is_hidden_part(part, folder) for part in _word_parts(word))
+        word, plain_folder = unescape(pattern), unescape(folder)
+        if any(self._is_hidden_part(part, plain_folder) for part in _word_parts(word)):
+            return True
+        if _has_wildcard(pattern) and self._is_uncertain(folder, pattern):
+            return True
+        # bash replaces wildcards only in a whole word.
+        locations = _locations(pattern, folder)
+        wildcards = [name for name in locations if _has_wildcard(name)]
+        return any(self._matches_hidden(wildcard) for wildcard in wildcards)
+
+    def search_reaches_hidden(self, targets: Sequence[str], folder: str) -> bool:
+        """Whether a recursive search in a folder may read a hidden file.
+
+        All are patterns. Without targets, it searches the folder itself.
+        """
+        return any(self._target_reaches_hidden(t, folder) for t in targets or ["."])
+
+    def _target_reaches_hidden(self, target: str, folder: str) -> bool:
+        if self._is_uncertain(folder, target):
+            return True
+        location = _windows_path(os.path.join(folder, os.path.expanduser(target)))
+        # What a variable, or "{}" in a find command, stands for is not known.
+        is_unknown = "$" in target or "{}" in target
+        if is_unknown or self._is_on_other_host(self._root / location):
+            return True
+        return any(self._contains_hidden(name) for name in self._find(location))
+
+    def _is_uncertain(self, folder: str, pattern: str) -> bool:
+        """Whether a pattern may lead elsewhere when the command runs."""
+        location = _windows_path(folder)
+        if self._is_on_other_host(self._root / location):
+            return True
+        folders = [self._root / name for name in self._find(location)]
+        if not folders or not all(folder.is_dir() for folder in folders):
+            return True  # "cd" fails, so bash stays in the project folder
+        # An earlier command can create the folder before "..".
+        return FOLDER_AND_BACK.search(pattern) is not None
+
+    def _contains_hidden(self, name: str) -> bool:
+        start = self.check(name).real
+        is_inside = start.is_relative_to(self._root)
+        base = self._root if is_inside else start.parent
+        searched = 0
+        for folder, folders, files in os.walk(start):
+            searched += len(folders) + len(files)
+            if searched > MAX_SEARCHED:
+                return True  # too large to be sure
+            paths = [Path(folder, name) for name in folders + files]
+            # Only names, because resolving every path would take seconds.
+            if any(self._has_hidden_name(path, base) for path in paths):
+                return True
+        return False
+
+    def _has_hidden_name(self, path: Path, base: Path) -> bool:
+        parts = path.relative_to(base).parts
+        if _is_hidden(parts):
+            return True
+        if not path.is_relative_to(self._root):
+            return False
+        return self._is_ignored(path.relative_to(self._root).parts, path.is_dir())
+
+    def _matches_hidden(self, pattern: str) -> bool:
+        if self._is_on_other_host(self._root / pattern):
+            return True  # not looked up, because that would contact the host
+        return any(self._is_hidden_name(name) for name in self._find(pattern))
+
+    def _find(self, pattern: str) -> list[str]:
+        """Return the paths on disk that a name with or without wildcards matches."""
+        path = Path(pattern)
+        found = [path.anchor]
+        for part in path.relative_to(path.anchor).parts:
+            part_pattern = BRACKETS.sub(_negate_for_fnmatch, part)
+            longer: list[str] = []
+            for folder in found:
+                names = glob.glob(part_pattern, root_dir=self._root / folder)
+                longer += [os.path.join(folder, name) for name in names]
+                if len(longer) > MAX_MATCHES:
+                    raise TooManyMatchesError
+            found = longer
+        return found
 
     def _is_hidden_part(self, part: str, folder: str) -> bool:
-        name = os.path.expanduser(part)
-        names = {_windows_path(name), _windows_path(os.path.join(folder, name))}
+        names = _locations(part, folder)
         hidden_names = [name for name in names if self._is_hidden_name(name)]
         if " " in part:  # may be a sentence that only ends like a hidden name
             return any(self._may_exist(name) for name in hidden_names)
@@ -209,6 +298,21 @@ def _word_parts(word: str) -> set[str]:
     if re.match("-[A-Za-z]", word):
         parts.add(word[2:])
     return parts
+
+
+def unescape(pattern: str) -> str:
+    """Return the text of a pattern. Undoes glob.escape."""
+    return ESCAPED.sub(r"\1", pattern)
+
+
+def _has_wildcard(pattern: str) -> bool:
+    return WILDCARD.search(ESCAPED.sub("", pattern)) is not None
+
+
+def _locations(text: str, folder: str) -> set[str]:
+    """Return the text as a path from the project folder and from the given folder."""
+    name = os.path.expanduser(text)
+    return {_windows_path(name), _windows_path(os.path.join(folder, name))}
 
 
 def _windows_path(name: str) -> str:

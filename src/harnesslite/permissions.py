@@ -1,11 +1,13 @@
 """Decides whether a tool call is allowed. Never prompts."""
 
-import os
-import re
-import shlex
 from typing import Literal
 
-from harnesslite.paths import PathStatus, ProjectPaths
+from harnesslite.commands import (
+    TooManyNamesError,
+    UnreadableCommandError,
+    read_command,
+)
+from harnesslite.paths import PathStatus, ProjectPaths, TooManyMatchesError
 from harnesslite.types import Decision, ToolRequest
 
 # Kept apart from the tools, so that a new tool is denied until it is added here.
@@ -25,12 +27,14 @@ DENIALS = {
     "invalid": "blocked by policy: the path is not valid",
 }
 NO_USER = "blocked by policy: no user is present to approve"
-
-# Characters that separate words in bash. A backtick starts or ends a command.
-OPERATORS = "();<>|&`"
-SEPARATORS = re.compile(rf"[\s{re.escape(OPERATORS)}]+")
-CURRENT_FOLDER = re.compile(r"\$\(pwd\)|\$PWD\b|\$\{PWD\}")
-HOME_FOLDER = re.compile(r"\$HOME\b|\$\{HOME\}")
+TOO_MANY_NAMES = (
+    "blocked by policy: the wildcard or list covers too many names to check. "
+    "Use a narrower one"
+)
+RECURSIVE_SEARCH = (
+    "blocked by policy: this search may read hidden files. "
+    "Use search_text, which skips them"
+)
 
 
 class Permissions:
@@ -61,12 +65,29 @@ class Permissions:
         return Decision("ask")
 
     def _decide_command(self, command: str) -> Decision:
-        words = _words_and_folders(command)
-        if any(self._paths.word_is_hidden(word, folder) for word, folder in words):
-            return Decision("deny", DENIALS["hidden"])
+        try:
+            reason = self._find_hidden(command)
+        except (TooManyMatchesError, TooManyNamesError):
+            reason = TOO_MANY_NAMES
+        except UnreadableCommandError as error:
+            reason = f"blocked by policy: {error}"
+        if reason:
+            return Decision("deny", reason)
         if not self._user_present:
             return Decision("deny", NO_USER)
         return Decision("deny", "commands cannot run yet")
+
+    def _find_hidden(self, command: str) -> str | None:
+        """Return why the command may not run, or None if it names nothing hidden."""
+        parts = read_command(command)
+        paths = self._paths
+        if any(paths.word_is_hidden(w.pattern, w.folder) for w in parts.words):
+            return DENIALS["hidden"]
+        if any(
+            paths.search_reaches_hidden(s.targets, s.folder) for s in parts.searches
+        ):
+            return RECURSIVE_SEARCH
+        return None
 
     def _path_status(self, request: ToolRequest) -> PathStatus:
         status = self._paths.check(request.target).status
@@ -78,54 +99,3 @@ class Permissions:
             if status != "ok":
                 return status
         return "ok"
-
-
-def _words_and_folders(command: str) -> set[tuple[str, str]]:
-    """Return each word with the folder that an earlier "cd" changed to."""
-    found = set()
-    folder = ""
-    previous = ""
-    for word in _command_words(command):
-        found.add((word, folder))
-        if previous == "cd" and word.strip(OPERATORS):
-            folder = os.path.join(folder, os.path.expanduser(word))
-        previous = word
-    return found
-
-
-def _command_words(command: str) -> list[str]:
-    """Return the words of a command, also those inside quotes that hold commands."""
-    words: list[str] = []
-    texts = [command]
-    for text in texts:  # grows while it is read
-        new_words = _split(text)
-        words += new_words
-        texts += [w for w in new_words if _may_hold_commands(w) and w not in texts]
-    return words
-
-
-def _may_hold_commands(word: str) -> bool:
-    # Two apostrophes in comments look like one quote around the lines between them.
-    return "$(" in word or "`" in word or "\n" in word
-
-
-def _split(command: str) -> list[str]:
-    """Split a command into words roughly as bash does."""
-    command = _simplify(command)
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=OPERATORS)
-    lexer.whitespace_split = True
-    lexer.commenters = ""  # a "#" can also be part of a word
-    try:
-        return list(lexer)
-    except ValueError:  # a quote is not closed, such as in "# don't"
-        unquoted = re.sub("[\"']", "", command)
-        # bash drops a backslash, but it can also be part of a Windows path.
-        return SEPARATORS.split(unquoted) + SEPARATORS.split(unquoted.replace("\\", ""))
-
-
-def _simplify(command: str) -> str:
-    """Replace bash syntax that shlex does not know."""
-    command = command.replace("\\\n", "")  # bash joins such lines
-    command = CURRENT_FOLDER.sub(".", command)
-    command = HOME_FOLDER.sub("~", command)
-    return re.sub("\\$(?=[\"'])", "", command)  # $'a' and $"a" are quotes too

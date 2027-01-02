@@ -467,6 +467,14 @@ def test_model_is_asked_for_claims() -> None:
     assert '"do X, expect Y"' in instructions
 
 
+def test_model_is_told_what_it_may_do_after_a_block() -> None:
+    provider = FakeProvider("Hi")
+    run(ARGS, {}, lambda config: provider)
+    instructions = provider.requests[0][0].text
+    assert "do not try to get around it" in instructions
+    assert "Do only what the result itself suggests" in instructions
+
+
 def test_claimed_change_does_not_give_a_report(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
