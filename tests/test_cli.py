@@ -22,13 +22,14 @@ from harnesslite.types import (
 
 ARGS = ["--api-url", "http://test", "--model", "m", "-p", "Say hello"]
 KEY = "sk-secret"
+NOTHING_DONE = "No files changed, no commands run.\n"
 
 
 def test_prints_answer(capsys: pytest.CaptureFixture[str]) -> None:
     provider = FakeProvider("Hello!")
     assert run(ARGS, {}, lambda config: provider) == 0
     output = capsys.readouterr()
-    assert (output.out, output.err) == ("Hello!\n", "")
+    assert (output.out, output.err) == ("Hello!\n", NOTHING_DONE)
     system, user = provider.requests[0]
     assert system.role == "system"
     assert user == Message("user", "Say hello")
@@ -38,7 +39,8 @@ def test_request_failure(capsys: pytest.CaptureFixture[str]) -> None:
     provider = FakeProvider(ProviderError("unreachable"))
     assert run(ARGS, {}, lambda config: provider) == 1
     output = capsys.readouterr()
-    assert (output.out, output.err) == ("", "Error: unreachable\n")
+    assert output.out == ""
+    assert output.err == f"{NOTHING_DONE}Error: unreachable\n"
 
 
 def test_missing_setting(capsys: pytest.CaptureFixture[str]) -> None:
@@ -93,7 +95,7 @@ def test_interrupt() -> None:
     ("result", "stream", "expected"),
     [
         ("Hi 👋 नमस्ते", "stdout", "Hi 👋 नमस्ते"),
-        (ProviderError("Ungültig 👋"), "stderr", "Error: Ungültig 👋"),
+        (ProviderError("Ungültig 👋"), "stderr", f"{NOTHING_DONE}Error: Ungültig 👋"),
         ("broken \ud83d emoji", "stdout", "broken ? emoji"),
     ],
 )
@@ -114,7 +116,8 @@ def test_output_is_utf8_when_redirected(
         cli.main()
 
     getattr(sys, stream).flush()
-    assert raw[stream].getvalue().decode("utf-8").strip() == expected
+    printed = raw[stream].getvalue().decode("utf-8").replace("\r\n", "\n")
+    assert printed.strip() == expected
 
 
 def read(path: str, id: str = "1") -> ToolCall:
@@ -138,13 +141,13 @@ def test_reads_a_file_then_answers(
         Message("tool", "About cats", tool_call_id="1"),
     ]
     output = capsys.readouterr()
-    assert (output.out, output.err) == ("It is about cats.\n", "")
+    assert (output.out, output.err) == ("It is about cats.\n", NOTHING_DONE)
 
 
 def test_hidden_file_is_blocked_and_the_run_continues(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """C43, and separate results for the calls in one reply."""
+    """C43, C84, and separate results for the calls in one reply."""
     (project / ".env").write_text("PASSWORD=hunter2")
     (project / "a.txt").write_text("fine")
     provider = FakeProvider([read(".env"), read("a.txt", "2")], "It was blocked.")
@@ -156,7 +159,8 @@ def test_hidden_file_is_blocked_and_the_run_continues(
     assert "hunter2" not in repr(provider.requests)
     output = capsys.readouterr()
     assert output.out == "It was blocked.\n"
-    assert output.err == "Blocked read_file on '.env': blocked by policy\n"
+    notice = "Blocked read_file on '.env': blocked by policy\n"
+    assert output.err == notice + NOTHING_DONE
 
 
 def test_lists_folders_without_a_prompt(
@@ -427,3 +431,122 @@ def test_closed_input_or_output_means_no_user(
         cli.main()
     assert stopped.value.code == 0
     assert not list(project.iterdir())
+
+
+def test_model_is_asked_for_claims() -> None:
+    """C88"""
+    provider = FakeProvider("Hi")
+    run(ARGS, {}, lambda config: provider)
+    instructions = provider.requests[0][0].text
+    assert "what you did" in instructions
+    assert "what you did not verify" in instructions
+    assert '"do X, expect Y"' in instructions
+
+
+def test_claimed_change_does_not_give_a_report(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """C84"""
+    assert run(ARGS, {}, lambda config: FakeProvider("I changed a.py.")) == 0
+    output = capsys.readouterr()
+    assert (output.out, output.err) == ("I changed a.py.\n", NOTHING_DONE)
+
+
+def test_report_separates_facts_from_claims(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C86, and the changed file of C83"""
+    provider = FakeProvider([write("b.py", "text")], "I changed a.py.")
+    assert run(ARGS, {}, lambda config: provider, say_yes) == 0
+    output = capsys.readouterr()
+    assert output.out.endswith(
+        "Facts, recorded by harnesslite:\n"
+        "  Files changed: 'b.py'\n"
+        "Claims, written by the model and not checked:\n"
+        "  | I changed a.py.\n"
+    )
+    assert output.err == ""
+
+
+def test_report_lists_denied_changes(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C7, C85"""
+    calls = [write("a.txt", "text"), write(".env", "text")]
+    provider = FakeProvider(calls, "Both were denied.")
+    assert run(ARGS, {}, lambda config: provider, say_no) == 0
+    output = capsys.readouterr()
+    assert (
+        "  Files changed: none\n"
+        "  Denied by the user: write_file on 'a.txt'\n"
+        "  Denied by a rule: write_file on '.env' (blocked by policy)\n"
+    ) in output.out
+    assert NOTHING_DONE not in output.err
+
+
+def test_failed_change_is_not_a_fact(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def create_then_approve() -> bool:
+        (project / "a.txt").write_text("mine")
+        return True
+
+    provider = FakeProvider([write("a.txt", "text")], "Done.")
+    assert run(ARGS, {}, lambda config: provider, create_then_approve) == 0
+    output = capsys.readouterr()
+    assert "Facts" not in output.out
+    assert output.err == NOTHING_DONE
+
+
+def test_report_at_the_turn_limit(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C89"""
+    reply = ModelResponse("Next I will edit b.txt", (write("a.txt", "text"),))
+    argv = [*ARGS, "--max-turns", "1"]
+    assert run(argv, {}, lambda config: OneReply(reply), say_yes) == 3
+    output = capsys.readouterr()
+    assert "  Files changed: 'a.txt'\n" in output.out
+    assert "The model provided no claims." in output.out
+    assert "Next I will" not in output.out
+
+
+@pytest.mark.parametrize(
+    ("problem", "exit_code", "message"),
+    [
+        (ProviderError("unreachable"), 1, "Error: unreachable\n"),
+        (KeyboardInterrupt(), 130, "Interrupted.\n"),
+    ],
+)
+def test_report_when_the_run_stops_early(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    problem: BaseException,
+    exit_code: int,
+    message: str,
+) -> None:
+    class StopsAfterOneReply:
+        async def complete(
+            self, messages: list[Message], tools: list[ToolSpec]
+        ) -> ModelResponse:
+            if messages[-1].role == "tool":
+                raise problem
+            return ModelResponse("", (write("a.txt", "text"),))
+
+    code = run(ARGS, {}, lambda config: StopsAfterOneReply(), say_yes)
+    assert code == exit_code
+    output = capsys.readouterr()
+    assert "  Files changed: 'a.txt'\n" in output.out
+    assert "The model provided no claims." in output.out
+    assert output.err == message
+
+
+def test_key_is_not_printed_in_the_report(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    provider = FakeProvider([write(f"{KEY}.txt", "text")], f"It is {KEY}")
+    run(ARGS, {"HARNESSLITE_API_KEY": KEY}, lambda config: provider, say_yes)
+    output = capsys.readouterr()
+    assert KEY not in output.out + output.err
+    assert "  Files changed: '[API key].txt'\n" in output.out
+    assert "  | It is [API key]\n" in output.out

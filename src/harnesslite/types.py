@@ -61,6 +61,24 @@ class ToolResult:
 
 
 @dataclass(frozen=True)
+class Denial:
+    """A change that was not allowed."""
+
+    tool: str
+    path: str
+    by: Literal["user", "rule"]
+    reason: str = ""  # only for a rule
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What really happened, as recorded by executor."""
+
+    files_changed: tuple[str, ...] = ()
+    denials: tuple[Denial, ...] = ()
+
+
+@dataclass(frozen=True)
 class Outcome:
     finished: bool  # False if the turn limit was reached
     text: str = ""  # at the turn limit, the last text the model wrote

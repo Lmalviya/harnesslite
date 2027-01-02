@@ -11,13 +11,14 @@ ALLOWED = {
     "config": {"types"},
     "paths": set[str](),
     "provider": {"types"},
+    "report": {"types"},
     "permissions": {"types", "paths"},
     "tools": {"types", "paths", "tools"},
     "executor": {"types", "permissions", "tools"},
     "agent": {"types", "provider", "executor"},
     "cli": {
         *("types", "config", "paths", "provider", "permissions"),
-        *("tools", "executor", "agent"),
+        *("tools", "executor", "agent", "report"),
     },
 }
 

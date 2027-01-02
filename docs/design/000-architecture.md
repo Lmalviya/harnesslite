@@ -109,6 +109,10 @@ class Executor:
     facts: Facts
     async def execute(self, call: ToolCall) -> ToolResult
 
+# report
+def make_visible(text: str) -> str                            # shows control characters
+def render(facts: Facts, outcome: Outcome) -> str
+
 # agent
 class Agent:
     async def run(self, user_message: str) -> Outcome         # finished or turn limit
@@ -261,6 +265,7 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 - **Accents in a folder that cannot be listed:** `find_files` can only look up names in it, fully composed first and then fully decomposed. It uses the first that exists, so it misses a second folder that differs only in accent form, and a name that mixes both forms. Every folder it does search is still checked.
 - **Answers typed early:** a full `yes` and Enter typed before a prompt appears still answers it.
 - **Huge files without line breaks:** `search_text` reads line by line, so it loads such a file into memory whole.
+- **Partly written file:** if writing a new file fails and the part already written cannot be deleted either, that part stays and the facts do not list it.
 
 ## Feature designs
 

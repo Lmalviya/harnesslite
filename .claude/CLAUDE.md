@@ -29,10 +29,10 @@ When I ask for a task by number, such as "task 3.2":
 1. Read its card in docs/plans. Then read only the criteria and design sections the card names, and the code it touches. Use search to find them. Do not read whole documents.
 2. Write a plan that fits on one page:
    - files and functions to add or change, and existing functions to reuse
-   - what can go wrong, and how the code handles each case: bad input, missing files, links, limits, hidden files, differences between systems
+   - what can go wrong, and how the code handles each case: bad input, missing files, links, limits, hidden files, differences between systems. Give each case a short example: what happens, and what the user then sees
    - one test for each criterion and for each case above
    - what is left out
-   - decisions I need to make, with your recommendation
+   - decisions I need to make. For each: the context in plain words with an example, what to read to understand it, the options with what each costs, and your recommendation
 3. If the card is too big for one small PR, or the card, spec, design and code disagree, say so first.
 
 ## Building a task

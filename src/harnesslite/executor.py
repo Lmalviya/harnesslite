@@ -1,14 +1,22 @@
 """Takes a tool call from the model's request to a result. The only way to run a tool.
 
-No facts are recorded yet. They come with the final report.
+Also records the facts for the final report.
 """
 
 import json
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 
-from harnesslite.permissions import Permissions
-from harnesslite.tools import Tool, ToolError
-from harnesslite.types import Preview, ToolCall, ToolResult, ToolSpec
+from harnesslite.permissions import TOOL_RULES, Permissions
+from harnesslite.tools import PreparedCall, Tool, ToolError
+from harnesslite.types import (
+    Denial,
+    Facts,
+    Preview,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+)
 
 REJECTED = (
     "The user rejected this, so nothing was done. "
@@ -28,20 +36,21 @@ class Executor:
         self._permissions = permissions
         self._notify = notify
         self._approve = approve
+        self.facts = Facts()
 
     def tool_specs(self) -> list[ToolSpec]:
         return [tool.spec for tool in self._tools.values()]
 
     async def execute(self, call: ToolCall) -> ToolResult:
         try:
-            return await self._execute(call)
+            return await self._run_if_permitted(self._validate(call))
         except ToolError as error:
             return ToolResult(f"Error: {error}", is_error=True)
         except Exception as error:  # a bug in a tool must not end the run
             reason = type(error).__name__
             return ToolResult(f"Error: the tool failed ({reason}).", is_error=True)
 
-    async def _execute(self, call: ToolCall) -> ToolResult:
+    def _validate(self, call: ToolCall) -> PreparedCall:
         tool = self._tools.get(call.name)
         if tool is None:
             names = ", ".join(self._tools)
@@ -50,8 +59,9 @@ class Executor:
             args = json.loads(call.arguments)
         except json.JSONDecodeError as error:
             raise ToolError(f"The arguments are not valid JSON: {error}") from None
-        prepared = tool.validate(args)
+        return tool.validate(args)
 
+    async def _run_if_permitted(self, prepared: PreparedCall) -> ToolResult:
         request = prepared.request
         decision = self._permissions.decide(request)
         if decision.kind == "deny":
@@ -59,7 +69,28 @@ class Executor:
             self._notify(
                 f"Blocked {request.tool} on {request.path!r}: {decision.reason}"
             )
+            self._record_denial(
+                Denial(request.tool, request.path, "rule", decision.reason)
+            )
             return ToolResult(decision.reason, is_error=True)
         if decision.kind == "ask" and not await self._approve(prepared.preview()):
+            self._record_denial(Denial(request.tool, request.path, "user"))
             return ToolResult(REJECTED, is_error=True)
-        return await prepared.run()
+        result = await prepared.run()
+        if _is_change(request.tool) and not result.is_error:
+            self._record_changed_file(request.path)
+        return result
+
+    def _record_changed_file(self, path: str) -> None:
+        files = (*self.facts.files_changed, path)
+        self.facts = replace(self.facts, files_changed=files)
+
+    def _record_denial(self, denial: Denial) -> None:
+        if _is_change(denial.tool):
+            denials = (*self.facts.denials, denial)
+            self.facts = replace(self.facts, denials=denials)
+
+
+def _is_change(tool: str) -> bool:
+    # A tool without a rule counts too, so that it cannot be missing from the report.
+    return TOOL_RULES.get(tool) != "allow"
