@@ -28,7 +28,9 @@ class Bash:
         self._limits = limits
         self.spec = ToolSpec(
             "bash",
-            "Run a command in the project folder. The user must approve it.",
+            "Run a command in the project folder. The user must approve it. "
+            "Each command starts in the project folder. Use cd only once, at the "
+            'start, as in "cd folder && ...".',
             BashArguments.model_json_schema(),
         )
 

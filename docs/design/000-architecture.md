@@ -23,10 +23,12 @@ Two rules carry most of the safety:
 | `httpx` | Async HTTP with control over timeouts, retries and error handling |
 | `prompt_toolkit` | Prompts that can be withdrawn while waiting, on all platforms; line editing for chat |
 | `pydantic` | One model per tool gives both its schema and its validation; also validates the config |
+| `bracex` | Expands lists such as `{a,b}` in commands exactly as bash does, with a limit |
+| `tree-sitter`, `tree-sitter-bash` | Read a command as bash does, with its quotes, comments and redirects |
 | `pywin32` | Windows only: ends a command with all its children, through a job object |
 | `psutil` | Windows only: resumes a process that was started suspended |
 
-The standard library covers the rest: `argparse`, `tomllib`, `difflib`, `fnmatch`, `re` and `shlex`.
+The standard library covers the rest: `argparse`, `tomllib`, `difflib`, `fnmatch`, `getopt`, `glob` and `re`.
 
 Development only:
 
@@ -49,7 +51,8 @@ The package is `harnesslite`. Imports below are project modules only; no others 
 | `paths` | Decides where a path really leads, and whether it is outside, hidden or protected. Checks the start directory. | none |
 | `provider` | `Provider` interface, OpenAI-compatible implementation, fake for tests. Retries and error classification. | `types` |
 | `report` | Renders facts and claims; makes control characters visible | `types` |
-| `permissions` | Returns allow, deny or ask. Never prompts. Denies unknown tools. | `types`, `paths` |
+| `commands` | Reads a bash command into the names and searches in it. Decides nothing. | `paths` |
+| `permissions` | Returns allow, deny or ask. Never prompts. Denies unknown tools. | `types`, `paths`, `commands` |
 | `tools` (package) | The seven tools: argument models, previews, execution, output limits. Finds bash and manages processes. | `types`, `paths` |
 | `executor` | Takes one tool call from validation to result, and records the facts | `types`, `permissions`, `tools` |
 | `agent` | Conversation history, system prompt, turn counting | `types`, `provider`, `executor` |
@@ -83,7 +86,11 @@ def check_start_dir(cwd: Path, home: Path) -> str | None      # reason to refuse
 class ProjectPaths:
     def check(self, raw: str) -> PathCheck                    # status, real path, whether it is protected
     def spellings(self, raw: str) -> Spellings                # paths on disk that differ only in accent form
-    def word_is_hidden(self, word: str, folder: str) -> bool  # for the bash check
+    def word_is_hidden(self, pattern: str, folder: str) -> bool                    # for the bash check
+    def search_reaches_hidden(self, targets: Sequence[str], folder: str) -> bool   # for a recursive grep
+
+# commands
+def read_command(command: str) -> CommandParts                # or UnreadableCommandError, TooManyNamesError
 
 # provider
 class Provider(Protocol):
@@ -131,7 +138,7 @@ notify: Callable[[str], None]                                 # denials made by 
 
 ## Main data types
 
-All are dataclasses in `types`, except `ProviderError`, which is an exception there, and `Config`, `PathCheck` and `Spellings`, which are dataclasses in their own modules. Pydantic models stay inside `tools` and `config`.
+All are dataclasses in `types`, except `ProviderError`, which is an exception there, and `Config`, `PathCheck`, `Spellings` and `CommandParts`, which are dataclasses in their own modules. Pydantic models stay inside `tools` and `config`.
 
 | Type | Content |
 | --- | --- |
@@ -262,13 +269,21 @@ The Windows process method was tried with Git Bash on Python 3.11 and 3.13: endi
 | `psutil` for ending process trees | With Git Bash on Windows, a child process kept running in all three trials. It is used only to resume a process. |
 | `ctypes` for the job object | `pywin32` does the same with code that is easier to read |
 | `shutil.which` for finding git and bash | On Windows it looks in the current folder first, so a project could supply its own program |
+| `shlex` for commands | Drops the quotes and does not know comments, redirects or subshells. Two reviews found over ten ways past the check. |
+| `bashlex` for commands | GPL license, and no release since 2023 |
 | `rich` | A second UI dependency whose markup must be kept away from untrusted text |
 
 ## Known risks
 
 - **Silent context truncation:** some local servers, including Ollama in some configurations, may shorten a long conversation instead of rejecting it. harnesslite cannot then show the context message. C81 covers only rejection, so the user documentation should mention this.
 - **Hard links:** a hard link to a hidden file has no target to resolve, so it is not recognized as hidden.
-- **Hidden names that the bash check misses:** it follows only a plain `cd`, one after another. It does not follow `pushd`, `git -C docs`, or the return to the earlier folder after `(cd docs)`. It also does not read variables other than `$PWD` and `$HOME`, or codes such as `$'\x2eenv'`.
+- **Hidden names that the bash check misses:** it does not follow `git -C docs` or `env -C docs`, and does not read variables other than `$PWD` and `$HOME`. For `grep -R`, it does not look behind links inside the searched folder. Other programs that read whole folders, such as `rg --hidden`, `tar` or `git submodule foreach`, are not recognized. `git grep` is allowed, so it can show a hidden file that git tracks. Text written through a command is checked too, so a README that mentions `.env` is blocked.
+- **Unusual commands that the bash check misses:** the check catches accidents, and three reviews showed that it cannot be complete. Each of these can show a hidden file if the user approves it:
+  - **Quoted commands:** `trap`, `env -S`, `su -c`, `ash -c`, a command built with `$(...)` inside `bash -c`, `find -exec sh -c 'grep KEY "$1"'`, and a container image named like a shell
+  - **Options:** `grep -m $((1))`, `grep -d rec`, options after `<<E`, `bash -O dotglob`, and `git grep` with shortened untracked options or with a path
+  - **Syntax:** `time { ...; }`, a line break in a variable before the program, `b/./..` in a folder that does not exist yet, and `[[=e=]]`
+  - **Programs:** any program other than `grep` that gets files from `find` or `xargs`, and a shell that an unknown program starts
+- **File created after the bash check:** if a hidden file appears after a wildcard was looked up, but before the command runs, it is not noticed.
 - **Accents in a folder that cannot be listed:** `find_files` can only look up names in it, fully composed first and then fully decomposed. It uses the first that exists, so it misses a second folder that differs only in accent form, and a name that mixes both forms. Every folder it does search is still checked.
 - **Answers typed early:** a full `yes` and Enter typed before a prompt appears still answers it.
 - **Huge files without line breaks:** `search_text` reads line by line, so it loads such a file into memory whole.

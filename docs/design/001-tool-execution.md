@@ -9,7 +9,7 @@
 
 How one tool call goes from the model's raw request to a recorded result, without reading or changing anything it should not.
 
-Covers C13–C54, C80 and C94. Running an approved command is in [002: Commands](002-commands.md).
+Covers C13–C54, C80, C94 and C95. Running an approved command is in [002: Commands](002-commands.md).
 
 ## Approach
 
@@ -40,13 +40,16 @@ Covers C13–C54, C80 and C94. Running an approved command is in [002: Commands]
 - `permissions` has its own list of tool names and how each is treated. A tool missing from the list is denied, so a new tool does nothing until someone decides its rule.
 - **Permission comes before preview.** A preview reads the target file, so a denied path must never get that far (C39, C43).
 - For `find_files`, `permissions` checks the part of the pattern before the first wildcard. The same accented name can be stored in two forms, so it also checks every path on disk that differs only in this, and denies the call if one is blocked. A folder that cannot be listed is an exception; see [Known risks](000-architecture.md#known-risks). Matches come only from the directory walker, so a later `..` cannot escape.
-- For bash, `permissions` splits the command with `shlex`, treating shell operators as separators, and passes each word to `word_is_hidden`, which expands `~`. Some cases need more than `shlex`:
-  - Lines that end in `\` are joined first, as bash does.
-  - `$PWD`, `$(pwd)` and `$HOME` are replaced by the folder they stand for, and `$'...'` is read as an ordinary quote.
-  - A word that contains `$(` or a backtick is split again, because bash also runs commands inside double quotes. So is a word with a line break, because two apostrophes in comments look like one quote around the lines between them.
-  - If a quote is not closed, such as in `# don't`, the quote marks are dropped and the text is split at whitespace and operators, once with backslashes and once without.
-- `permissions` follows each `cd` and passes the folder along, so a name is checked from the project folder and from that folder.
-- `word_is_hidden` also checks the parts of a word around `=`, `@`, `:` and `,`, and the text after a one-letter option. A part with a space may be a sentence, so it counts only if the file exists. On Windows it reads `/c/a.txt` as `C:/a.txt`, as Git Bash does.
+- For bash, `commands` reads the command with a real parser, `tree-sitter-bash`, and returns every name in it with the folder it starts from, and every recursive `grep`. `permissions` passes them to `paths`, which checks them.
+  - **Unknown forms** are denied with a reason that says how to rewrite them: syntax errors, unknown options of `grep` or a shell, `eval`, `pushd`, `popd`, `shopt`, a backslash in `$'...'`, a word split over two lines, and character classes such as `[[:alpha:]]`, which Python's `glob` does not know. Following more forms was tried, and two reviews each found over ten ways past it.
+  - **Folders:** only a plain `cd folder` at the start is followed, and only if everything else runs after it in the same shell. Any other `cd` is denied, so a whole command has one folder. Only a command inside `bash -c` may start with its own `cd`. Wildcards and searches are denied if the folder is missing or is a file, because the `cd` then fails. A name is checked from the project folder and from that folder. `$PWD`, `$(pwd)` and `$HOME` are replaced by the folder they stand for.
+  - **Patterns:** names are passed as patterns for `glob`. A quoted `*` is written as `[*]`, so only unquoted wildcards are looked up.
+  - **Parts of a word:** `word_is_hidden` also checks the parts around `=`, `@`, `:` and `,`, and the text after a one-letter option. A part with a space may be a sentence, so it counts only if the file exists. On Windows it reads `/c/a.txt` as `C:/a.txt`, as Git Bash does.
+- Indirect access is checked as follows (C95):
+  - **Wildcards:** looked up on disk, one folder level at a time. After 2000 matches the command is denied. So are paths on another computer, without a lookup, a folder that does not exist yet, and `folder/..`, because an earlier command can create that folder.
+  - **Lists in braces:** expanded with `bracex`, up to 1000 names.
+  - **Commands inside quotes:** Python's `getopt` reads the options of a shell, and the command after `-c` is read like the command itself. A shell must have such a command or a script file, so input from a pipe or `<<` is denied. Programs started by `sudo`, `env`, `xargs`, `find -exec` and similar are checked as well. For any other program, such as `docker exec app bash -c`, only `-c` is recognized.
+  - **Recursive `grep`:** Python's `getopt` reads its options. The folders it searches are scanned for hidden names. Only names are compared, because resolving 3000 paths took 2 to 9 seconds. A folder counts as hidden if it has more than 20,000 entries, or if its name is not certain, as with a variable. `git grep` counts only with `--no-index` or `--untracked`. A `grep` started by `find` searches the folders of `find`, and one started by `xargs` is denied. After any other program, such as `uv run`, only a recursive `grep` is recognized.
 - **No user present:** `cli` decides this once, from whether both input and output are terminals. `permissions` then denies what would otherwise be asked, so `approve` is never called.
 
 ### Approval

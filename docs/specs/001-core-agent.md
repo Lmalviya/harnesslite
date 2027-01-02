@@ -130,7 +130,19 @@ Not in v0.1:
 - The agent cannot create or change `.harnessignore` with its file tools, because removing a line would reveal a file. An attempt returns "blocked by policy".
 - Directly accessing a hidden file or folder with a file tool returns "blocked by policy". harnesslite does not pretend that it does not exist. The user is also told that access was blocked.
 - A file is hidden if either the path used or the file it really leads to is hidden, so a link with a harmless name does not reveal it.
-- A bash command "visibly names" a hidden file when one of its shell words is a path that is hidden by the rule above. For a path outside the project, its filename and every folder in it are also compared with the built-in list. The parts of a word around `=`, `@`, `:` and `,`, and the text after a one-letter option, are checked in the same way, so `--env-file=.env`, `HEAD:.env` and `-f.env` count too. After `cd`, names are also checked from the new folder. Text with spaces counts only if a file with that name exists. This is best effort; see Security risks.
+- A bash command "visibly names" a hidden file when one of its shell words is a path that is hidden by the rule above. For a path outside the project, its filename and every folder in it are also compared with the built-in list. The parts of a word around `=`, `@`, `:` and `,`, and the text after a one-letter option, are checked in the same way, so `--env-file=.env`, `HEAD:.env` and `-f.env` count too. After a `cd` at the start, names are also checked from the new folder. Text with spaces counts only if a file with that name exists. This is best effort; see Security risks.
+- A bash command is also denied if it reaches a hidden file in one of these ways:
+  - a wildcard that matches one now, such as `cat .e*`, or a list in braces, such as `cat {.env,a.txt}`. One that covers too many names to check is denied too.
+  - a command inside quotes that names one, such as `bash -c "cat .env"`
+  - a recursive `grep` in a folder that contains one. The agent is told to use `search_text`, which skips hidden files.
+- A `grep` that gets its files from `find` or `xargs` counts as recursive, such as `find . -type f | xargs grep KEY`. With `xargs` it is always denied, because the files are not known.
+- Text after `<<` is checked for hidden names too.
+- The check catches accidents. It does not stop deliberate attempts; see Security risks.
+- These forms cannot be checked and are denied. The agent is told how to rewrite them:
+  - a command that cannot be read, such as one with an unclosed quote or an unknown `grep` option
+  - a `cd` anywhere but at the start, and more than one `cd`. Each command starts in the project folder. A command inside `bash -c "..."` may start with its own `cd`.
+  - a shell that gets its commands from a pipe, `<<` or `<(...)`, such as `curl ... | sh`
+  - `eval`, `pushd`, `popd` and `shopt`, a backslash inside `$'...'`, and a word split over two lines
 
 ### Command time limit
 
@@ -356,11 +368,15 @@ Unless marked otherwise, each criterion is checked automatically in CI with a fa
 
 94. **Given** `a.py`, `src/b.py`, `src/C.PY`, `docs/x.md`, `docs/old/y.md`, `src/docs/z.md`, a file named `!a.py` and a folder named `pkg.py`, **when** `find_files` is called on any system, **then** `*.py` returns only `a.py`, `src/b.py` and `!a.py`, `docs/*.md` returns only `docs/x.md`, `docs/**/*.md` returns only `docs/x.md` and `docs/old/y.md`, `[ab].py` and `?.py` each return only `a.py` and `src/b.py`, and `!a.py` returns only `!a.py`. **And given** an empty pattern, `/src/*.py`, `C:/src/*.py`, `src\*.py`, `../*.py`, `src/../*.py` or `[ab.py`, **when** `find_files` is called on any system, **then** nothing is searched, the agent receives an error that says what is wrong and how to fix it, and the run continues.
 
+### Indirect access by commands
+
+95. **Given** the files `.env`, `config/server.key` and `src/a.py`, **when** the agent requests `cat .e*`, `cat config/*`, `cat {.env,a.txt}`, `bash -c "cat .env"`, `grep -r KEY .`, `grep -rA3 KEY config`, `find . -type f | xargs grep KEY`, `cd src | grep -r KEY .`, `echo 'cat .e*' | bash` or `cat '.env`, **then** each is denied without offering approval and does not run. **And given** `cat src/*`, `cd src && grep -r KEY .`, `find . -name '.env*'` or `git commit -m "Load .env settings"`, **then** the user is prompted as for any other command.
+
 ## Security risks
 
 | Risk | Position in v0.1 |
 | --- | --- |
-| **An approved command reads a hidden file indirectly**, for example through a script, a wildcard or a recursive search | **Accepted and documented.** Commands run with the user's full permissions, and only a sandbox would prevent this. The name check catches accidents, not determined attempts. |
+| **An approved command reads a hidden file indirectly**, for example through a script, or a program other than `grep` that reads whole folders | **Reduced, and the rest accepted and documented.** Wildcards, lists in braces, commands inside quotes and recursive `grep` are checked. Commands run with the user's full permissions, and only a sandbox would prevent this. The name check catches accidents, not determined attempts. |
 | An approved command changes `.harnessignore` or files outside the project | Accepted. The user sees the command first, and the report states that commands may have changed other files. |
 | Instructions planted in project files steer the agent | Reduced: changes and commands need approval. The user must still read what they approve. |
 | Approval fatigue leads users to accept without reading | Accepted. Each edit needs only one decision, and nothing is approved permanently. |
@@ -374,7 +390,7 @@ Unless marked otherwise, each criterion is checked automatically in CI with a fa
 ## Known limitations
 
 - **Slow failure on model timeouts:** a request that times out is retried. With the default limits, an unresponsive model can take over 20 minutes to fail.
-- **False blocks in commands:** `*.key` also matches the word `.key`, so a harmless command such as `jq .key data.json` is denied. So is a command that only writes or mentions a hidden name as a separate word, such as `echo .env >> .gitignore`, a web address that ends in `/.env`, or a commit message of several lines that mentions `.env`.
+- **False blocks in commands:** `*.key` also matches the word `.key`, so a harmless command such as `jq .key data.json` is denied. So is a command that only writes or mentions a hidden name as a separate word, such as `echo .env >> .gitignore`, or a web address that ends in `/.env`.
 - **Python environments named `.env`:** these folders are hidden completely, because `.env` is on the built-in list.
 - **Very long lines:** `read_file` cannot return the rest of a single line over 50 KB, because it reads by line.
 - **Submodule settings in `.git`:** only a `config` file directly inside a `.git` folder is hidden. Submodule settings, such as `.git/modules/<name>/config`, can also contain access tokens and can be read without a prompt. A project can hide them with `.harnessignore`.
