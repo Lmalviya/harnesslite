@@ -248,7 +248,10 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 | Threads instead of asyncio | Withdrawing prompts and cancelling requests would need hand-written code, and blocking reads on Windows respond slowly to Ctrl+C |
 | `openai` SDK | Heavier, has its own retry behavior, and other servers can return shapes it does not expect |
 | `input()` for prompts | Cannot be withdrawn cleanly |
-| `pathspec` for `.harnessignore` | An earlier `!` rule could cancel a later one and reveal a hidden folder. `paths` has a small matcher instead, tested with results taken from git. |
+| `pathspec` for `.harnessignore` | An earlier `!` rule could cancel a later one and reveal a hidden folder. `paths` has a small matcher instead, tested with results taken from git. Tried again on 2027-01-02: it still showed files that git ignores, and a rule with 10 wildcards took 7 seconds. |
+| `wcmatch` for glob patterns | Works, but would replace only about 30 finished lines and add two packages. Reconsider it if patterns need more features. |
+| `PurePath.full_match` for glob patterns | Needs Python 3.13, and a pattern with many wildcards did not finish in 15 seconds |
+| `psutil` for ending process trees | With Git Bash on Windows, a child process kept running in all three trials |
 | `rich` | A second UI dependency whose markup must be kept away from untrusted text |
 
 ## Known risks

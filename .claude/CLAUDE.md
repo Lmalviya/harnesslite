@@ -13,6 +13,15 @@ A small, readable coding agent harness in Python. It must work on Windows, macOS
 
 If code and these documents disagree, stop and tell me.
 
+## What to build ourselves
+
+Our product is the agent. Spend as little time as possible on the rest.
+
+- **Library first:** before writing plumbing, look for a Python built-in or a maintained package, and try it against our cases. Write our own only if it fails, and note why in the design.
+- **Rare cases:** write code for one only if it could reveal a hidden or outside file, lose the user's work, or happen in an ordinary project. Otherwise list it under "Known risks" in docs/design/000-architecture.md.
+- **Tests:** never test a package's own behavior. Keep one test for each of our rules, above all the safety rules.
+- **One system only:** keep such code in `tools/process.py`, apart from the path rules in `paths.py`. Install a package that only one system needs with a marker, such as `; sys_platform == "win32"`.
+
 ## Planning a task
 
 When I ask for a task by number, such as "task 3.2":
