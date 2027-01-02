@@ -123,7 +123,7 @@ notify: Callable[[str], None]                                 # denials made by 
 
 ## Main data types
 
-All are dataclasses in `types`, except `ProviderError`, which is an exception there, and `Config` and `PathCheck`, which are dataclasses in their own modules. Pydantic models stay inside `tools` and `config`.
+All are dataclasses in `types`, except `ProviderError`, which is an exception there, and `Config`, `PathCheck` and `Spellings`, which are dataclasses in their own modules. Pydantic models stay inside `tools` and `config`.
 
 | Type | Content |
 | --- | --- |
@@ -255,6 +255,7 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 
 - **Silent context truncation:** some local servers, including Ollama in some configurations, may shorten a long conversation instead of rejecting it. harnesslite cannot then show the context message. C81 covers only rejection, so the user documentation should mention this.
 - **Hard links:** a hard link to a hidden file has no target to resolve, so it is not recognized as hidden.
+- **Accents in a folder that cannot be listed:** `find_files` can only look up names in it, fully composed first and then fully decomposed. It uses the first that exists, so it misses a second folder that differs only in accent form, and a name that mixes both forms. Every folder it does search is still checked.
 
 ## Feature designs
 

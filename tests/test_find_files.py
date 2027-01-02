@@ -209,7 +209,14 @@ def test_blocked_link_in_another_accent_form_is_denied(
     blocked = (root / target).resolve()
     add_file(blocked / "sub" / "a.txt")
     link_folder(root / link, blocked)
-    refuse_listing(monkeypatch, "other", ".aws", "sub")  # listing one would be a leak
+    listdir = os.listdir
+
+    def guarded(path: Path) -> list[str]:
+        # Not an OSError, because the code would take that for a locked folder.
+        assert not Path(path).is_relative_to(blocked), "a blocked folder was listed"
+        return listdir(path)
+
+    monkeypatch.setattr(os, "listdir", guarded)
     written = DECOMPOSED if link == COMPOSED else COMPOSED
     result, notices = call_find_files(root, f"{written}/{rest}")
     assert result.is_error
