@@ -1,9 +1,13 @@
 name: CI
 
 on:
+  # Skipped only when every changed file is a document. If CI becomes a required
+  # check, remove this: a skipped workflow would block the PR forever.
   pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
 
 permissions:
   contents: read
