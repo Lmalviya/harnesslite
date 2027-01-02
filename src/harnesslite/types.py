@@ -67,6 +67,8 @@ class Limits:
     list_depth: int = 2
     list_entries: int = 300
     find_results: int = 200
+    search_matches: int = 100
+    search_line_chars: int = 500
 
 
 class ProviderError(Exception):

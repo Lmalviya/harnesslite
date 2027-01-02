@@ -3,12 +3,12 @@ import os
 from pathlib import Path
 
 import pytest
-from helpers import add_file, link_folder
+from helpers import SKIPPED_FOLDERS, add_file, link_folder
 
 from harnesslite.paths import PathCheck, ProjectPaths
 from harnesslite.permissions import Permissions
 from harnesslite.tools import ToolError
-from harnesslite.tools.search import SKIPPED_FOLDERS, ListDirectory, Walker
+from harnesslite.tools.search import ListDirectory, Walker
 from harnesslite.types import Limits, ToolRequest
 
 
@@ -35,7 +35,7 @@ def test_listed_paths_can_be_used_in_the_next_call(tmp_path: Path, path: str) ->
     assert (tmp_path / line).resolve() == (tmp_path / "a" / "x.txt").resolve()
 
 
-@pytest.mark.parametrize("name", sorted(SKIPPED_FOLDERS))
+@pytest.mark.parametrize("name", SKIPPED_FOLDERS)
 def test_skipped_folder(tmp_path: Path, name: str) -> None:
     """C26, C27"""
     add_file(tmp_path / name / "pkg" / "a.txt")

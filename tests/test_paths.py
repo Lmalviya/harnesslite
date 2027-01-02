@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import pytest
-from helpers import link_folder
+from helpers import link, link_folder
 
 from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 
@@ -29,13 +29,6 @@ def root(tmp_path: Path) -> Path:
 
 def status(root: Path, raw: str) -> str:
     return ProjectPaths(root).check(raw).status
-
-
-def link(path: Path, target: Path) -> None:
-    try:
-        path.symlink_to(target, target_is_directory=target.is_dir())
-    except OSError:
-        pytest.skip("links are not allowed here")
 
 
 @pytest.mark.parametrize("name", HIDDEN_FILES)
