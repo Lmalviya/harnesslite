@@ -74,6 +74,8 @@ Not in v0.1:
 | `list_directory(path, depth?)` | Lists a directory, two levels deep unless a depth is given. |
 | `bash(command, timeout?)` | Runs a command and returns its output and exit code. |
 
+- A `find_files` pattern uses the same wildcards as `.harnessignore`: `*`, `?`, `[...]` and `**`. Matching is case-sensitive on every system. A pattern without a slash, such as `*.py`, matches in every folder. A pattern with a slash, such as `docs/*.md`, is relative to the project folder. Only files are returned, never folders. A `!` at the start has no special meaning.
+- `find_files` refuses an empty pattern, an absolute path, a backslash, a `..` folder and a `[` without a matching `]`. The error says what is wrong and how to fix it, for example "use `/` instead of `\`".
 - `find_files`, `search_text` and `list_directory` leave hidden files and folders out of their results. They state how many hidden items were omitted from the area they covered, without naming them. A hidden folder counts as one item.
 - `find_files`, `search_text` and `list_directory` skip these folders, which are noise rather than secrets: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` and `.tox`. A skipped folder is included if the given path is that folder or is inside it. For `find_files`, the given path is the part of the pattern before the first wildcard. Skipped folders are not blocked, so `read_file` works in them, except on hidden files such as `.git/config`.
 - `read_file`, `find_files`, `search_text` and `list_directory` never follow links that lead outside the project.
@@ -349,6 +351,10 @@ Unless marked otherwise, each criterion is checked automatically in CI with a fa
     - OpenAI-compatible endpoints other than OpenAI, OpenRouter and Ollama are untested;
     - exit code 0 does not mean that the task was completed or verified;
     - all exit codes and default limits have the values used by the program.
+
+### File patterns
+
+94. **Given** `a.py`, `src/b.py`, `src/C.PY`, `docs/x.md`, `docs/old/y.md`, `src/docs/z.md`, a file named `!a.py` and a folder named `pkg.py`, **when** `find_files` is called on any system, **then** `*.py` returns only `a.py`, `src/b.py` and `!a.py`, `docs/*.md` returns only `docs/x.md`, `docs/**/*.md` returns only `docs/x.md` and `docs/old/y.md`, `[ab].py` and `?.py` each return only `a.py` and `src/b.py`, and `!a.py` returns only `!a.py`. **And given** an empty pattern, `/src/*.py`, `C:/src/*.py`, `src\*.py`, `../*.py`, `src/../*.py` or `[ab.py`, **when** `find_files` is called on any system, **then** nothing is searched, the agent receives an error that says what is wrong and how to fix it, and the run continues.
 
 ## Security risks
 

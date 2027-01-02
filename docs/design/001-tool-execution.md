@@ -1,6 +1,6 @@
 # 001: Tool execution
 
-- **Status:** Draft
+- **Status:** Approved
 - **Date:** 2027-01-01
 - **Spec:** [001: Core agent](../specs/001-core-agent.md). "C39" below means its acceptance criterion 39.
 - **Architecture:** [000](000-architecture.md)
@@ -9,7 +9,7 @@
 
 How one tool call goes from the model's raw request to a recorded result, without reading or changing anything it should not.
 
-Covers C13–C54 and C80. Running an approved command is in [002: Commands](002-commands.md).
+Covers C13–C54, C80 and C94. Running an approved command is in [002: Commands](002-commands.md).
 
 ## Approach
 
@@ -20,8 +20,8 @@ Covers C13–C54 and C80. Running an approved command is in [002: Commands](002-
 - `executor` parses the raw JSON and looks up the tool. The tool then validates the arguments with its Pydantic model.
 - Each tool has one arguments model, which produces both the schema sent to the model and the validation. Unknown arguments are rejected.
 - Validation uses the arguments only, so its errors reveal nothing about files. It covers unknown tools, malformed JSON, line ranges, globs, regular expressions and the 10-minute command maximum.
-- Schemas are flat: only strings and integers, with no nested objects, references or unions. Optional arguments appear as plain types, and an explicit `null` counts as omitted **(assumed)**, because Pydantic would otherwise describe them as a union.
-- A number sent as text, such as `"5"`, is accepted **(assumed)**, because smaller models often do this.
+- Schemas are flat: only strings and integers, with no nested objects, references or unions. Optional arguments appear as plain types, and an explicit `null` counts as omitted, because Pydantic would otherwise describe them as a union.
+- A number sent as text, such as `"5"`, is accepted, because smaller models often do this.
 - Errors name the argument and the problem in one line each, without Pydantic's own formatting.
 
 ### Paths
@@ -53,6 +53,7 @@ Covers C13–C54 and C80. Running an approved command is in [002: Commands](002-
 
 - Find, search and list share one directory walker, which calls `check` on every entry. It counts hidden items, omits links that lead outside, and does not descend into linked folders, which avoids cycles.
 - The walker also leaves out the skipped folders, unless the given path is one of them or inside one (C26, C27).
+- `find_files` compares its pattern with each file's path from the project folder, one name at a time and case-sensitively. `**` stands for any number of folders, and a pattern without a slash is treated as if it started with `**/`.
 - Each tool stops at its limit from `Limits` and adds a line saying how to get the rest.
 - A file that contains a NUL byte or is not valid UTF-8 is treated as binary. Text in older encodings is therefore refused.
 
@@ -66,7 +67,7 @@ Covers C13–C54 and C80. Running an approved command is in [002: Commands](002-
 
 `ProjectPaths`, `Permissions`, `Tool`, `PreparedCall` and `Executor` are in [000](000-architecture.md#main-interfaces).
 
-`Tool.validate` returns a `PreparedCall` **(assumed)**. It keeps the Pydantic arguments inside `tools` and exposes only dataclasses: the `ToolRequest` that `permissions` needs, the `Preview` and the `ToolResult`. The arguments are never copied into a second type.
+`Tool.validate` returns a `PreparedCall`. It keeps the Pydantic arguments inside `tools` and exposes only dataclasses: the `ToolRequest` that `permissions` needs, the `Preview` and the `ToolResult`. The arguments are never copied into a second type.
 
 ## Example: an approved edit
 

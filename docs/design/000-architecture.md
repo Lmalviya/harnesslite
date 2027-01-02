@@ -259,5 +259,5 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 
 | Design | Status |
 | --- | --- |
-| [001: Tool execution](001-tool-execution.md) | Draft |
+| [001: Tool execution](001-tool-execution.md) | Approved |
 | [002: Commands](002-commands.md) | Draft |
