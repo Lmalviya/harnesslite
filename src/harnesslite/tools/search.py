@@ -3,12 +3,16 @@
 import asyncio
 import os
 import re
+import stat
 import sys
+import time
+import warnings
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
+from typing import TextIO
 
 from pydantic import Field
 
@@ -30,6 +34,7 @@ SKIPPED_FOLDERS = frozenset(
     }
 )
 MAX_NAMED_UNREADABLE = 10
+SECONDS_PER_PAUSE = 0.05
 
 
 @dataclass(frozen=True)
@@ -112,13 +117,12 @@ async def _first_lines(
     return lines, False
 
 
-def _format(lines: list[str], truncation_note: str | None, walker: Walker) -> str:
+def _format(lines: list[str], tool_notes: Sequence[str], walker: Walker) -> str:
     """Join the lines and say what they leave out."""
     notes = []
     if not lines:
         notes.append("[Nothing was found.]")
-    if truncation_note:
-        notes.append(truncation_note)
+    notes.extend(tool_notes)
     if walker.hidden:
         notes.append(f"[Hidden items omitted: {walker.hidden}]")
     notes.extend(
@@ -175,8 +179,8 @@ class _PreparedList:
             lines, truncated = await _first_lines(entries, self.max_entries)
         except OSError as error:
             raise ToolError(f"{name} cannot be read: {error.strerror}") from None
-        note = self._truncation_note() if truncated else None
-        return ToolResult(_format(lines, note, walker))
+        notes = [self._truncation_note()] if truncated else []
+        return ToolResult(_format(lines, notes, walker))
 
     def _truncation_note(self) -> str:
         return (
@@ -251,8 +255,8 @@ class _PreparedFind:
         walker = Walker(self.paths)
         files = self._matching_files(walker)
         lines, truncated = await _first_lines(files, self.max_files)
-        note = self._truncation_note() if truncated else None
-        return ToolResult(_format(lines, note, walker))
+        notes = [self._truncation_note()] if truncated else []
+        return ToolResult(_format(lines, notes, walker))
 
     async def _matching_files(self, walker: Walker) -> AsyncIterator[Entry]:
         async for entry in self._entries(walker):
@@ -304,4 +308,168 @@ class _PreparedFind:
             f"[Truncated: only the first {self.max_files} files are shown. "
             "To see the others, use a narrower pattern, such as one that starts with "
             "a folder.]"
+        )
+
+
+class SearchTextArguments(Arguments):
+    pattern: str = Field(
+        description="Python regular expression, tested on each line separately. "
+        'Case-sensitive unless it starts with "(?i)"'
+    )
+    path: str = Field(
+        ".",
+        description="File or folder to search, relative to the project folder. "
+        "Omit to search the whole project",
+    )
+
+
+class SearchText:
+    def __init__(self, paths: ProjectPaths, limits: Limits) -> None:
+        self._paths = paths
+        self._limits = limits
+        self.spec = ToolSpec(
+            "search_text",
+            "Search the contents of text files with a regular expression. "
+            "Returns the file, line number and text of each matching line.",
+            SearchTextArguments.model_json_schema(),
+        )
+
+    def validate(self, args: object) -> PreparedCall:
+        arguments = SearchTextArguments.parse(args)
+        expression = _compile(arguments.pattern)
+        request = ToolRequest(self.spec.name, arguments.path)
+        return _PreparedSearch(request, expression, self._paths, self._limits)
+
+
+def _compile(pattern: str) -> re.Pattern[str]:
+    try:
+        with warnings.catch_warnings():
+            # Python only warns about "[[:digit:]]", then matches something else.
+            warnings.simplefilter("error", FutureWarning)
+            return re.compile(pattern)
+    except FutureWarning as warning:
+        raise ToolError(
+            f"pattern: {warning}. Put a backslash before a special character inside "
+            r'brackets, such as "[\[]". Instead of "[[:digit:]]", write "\d".'
+        ) from None
+    except (re.error, OverflowError, ValueError) as error:
+        raise ToolError(f"pattern: {error}") from None
+
+
+class FileSearcher:
+    """Finds matching lines in files, and counts the files it could not search."""
+
+    def __init__(
+        self, expression: re.Pattern[str], paths: ProjectPaths, max_chars: int
+    ) -> None:
+        self._expression = expression
+        self._paths = paths
+        self._max_chars = max_chars
+        self.not_text = 0
+        self.unreadable = 0
+
+    async def search(self, path: Path, limit: int) -> list[str]:
+        """Return the first matches, or none if any part of the file is not text."""
+        # The file may have been replaced by a link since it was listed.
+        check = self._paths.check(str(path))
+        if check.status != "ok":
+            self.unreadable += 1
+            return []
+        try:
+            # Opening a named pipe could hang.
+            if not stat.S_ISREG(check.real.stat().st_mode):
+                return []
+            # Lines end only at "\n", so that their numbers agree with read_file.
+            with check.real.open(encoding="utf-8-sig", newline="\n") as file:
+                matches = await self._matching_lines(file, limit)
+        except UnicodeError:
+            self.not_text += 1
+            return []
+        except OSError:
+            self.unreadable += 1
+            return []
+        name = _path_text(path, is_folder=False)
+        return [f"{name}:{match}" for match in matches]
+
+    async def _matching_lines(self, file: TextIO, limit: int) -> list[str]:
+        matches: list[str] = []
+        next_pause = time.monotonic() + SECONDS_PER_PAUSE
+        for number, line in enumerate(file, 1):
+            # Counting lines would not do, because one line can take milliseconds.
+            if time.monotonic() >= next_pause:
+                await asyncio.sleep(0)  # lets Ctrl+C stop a long search
+                next_pause = time.monotonic() + SECONDS_PER_PAUSE
+            if "\0" in line:
+                raise UnicodeError("The file is binary.")
+            text = line.removesuffix("\n").removesuffix("\r")
+            # Reads on after the limit, because the rest may not be text.
+            if len(matches) < limit and self._expression.search(text):
+                matches.append(f"{number}: {self._cut(text)}")
+        return matches
+
+    def _cut(self, text: str) -> str:
+        if len(text) <= self._max_chars:
+            return text
+        return f"{text[: self._max_chars]} [Line cut at {self._max_chars} characters]"
+
+    def notes(self) -> list[str]:
+        notes = []
+        if self.not_text:
+            notes.append(
+                f"[Files skipped because they are not UTF-8 text: {self.not_text}]"
+            )
+        if self.unreadable:
+            notes.append(f"[Files that could not be read: {self.unreadable}]")
+        return notes
+
+
+@dataclass
+class _PreparedSearch:
+    request: ToolRequest
+    expression: re.Pattern[str]
+    paths: ProjectPaths
+    limits: Limits
+
+    async def run(self) -> ToolResult:
+        walker = Walker(self.paths)
+        searcher = FileSearcher(
+            self.expression, self.paths, self.limits.search_line_chars
+        )
+        max_matches = self.limits.search_matches
+        # One more than the limit shows whether there are others.
+        matches = await self._first_matches(walker, searcher, max_matches + 1)
+        notes = searcher.notes()
+        if len(matches) > max_matches:
+            notes.insert(0, self._truncation_note())
+        return ToolResult(_format(matches[:max_matches], notes, walker))
+
+    async def _first_matches(
+        self, walker: Walker, searcher: FileSearcher, limit: int
+    ) -> list[str]:
+        matches: list[str] = []
+        async for path in self._files(walker):
+            matches += await searcher.search(path, limit - len(matches))
+            if len(matches) == limit:
+                break
+        return matches
+
+    async def _files(self, walker: Walker) -> AsyncIterator[Path]:
+        name = self.request.path
+        real = existing_path(self.paths, name)
+        if real.is_file():
+            yield Path(name)
+            return
+        if not real.is_dir():
+            raise ToolError(f"{name} is not a file or a folder.")
+        try:
+            async for entry in walker.walk(Path(name), sys.maxsize):
+                if not entry.is_folder:
+                    yield entry.path
+        except OSError as error:
+            raise ToolError(f"{name} cannot be read: {error.strerror}") from None
+
+    def _truncation_note(self) -> str:
+        return (
+            f"[Truncated: only the first {self.limits.search_matches} matches are "
+            "shown. To see the others, use a narrower pattern or path.]"
         )

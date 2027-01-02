@@ -1,19 +1,15 @@
 import asyncio
-import json
 import os
 import unicodedata
 from pathlib import Path
 from typing import Literal
 
 import pytest
-from helpers import add_file, link_folder
+from helpers import SKIPPED_FOLDERS, add_file, call_tool, link_folder
 
-from harnesslite.executor import Executor
 from harnesslite.paths import ProjectPaths
-from harnesslite.permissions import Permissions
 from harnesslite.tools import build_tools
-from harnesslite.tools.search import SKIPPED_FOLDERS
-from harnesslite.types import Limits, ToolCall, ToolResult
+from harnesslite.types import Limits, ToolResult
 
 NOTHING = "[Nothing was found.]"
 COMPOSED = "caf\u00e9"  # the accent is part of the letter
@@ -21,13 +17,7 @@ DECOMPOSED = "cafe\u0301"  # the accent is a character of its own
 
 
 def call_find_files(root: Path, pattern: str) -> tuple[ToolResult, list[str]]:
-    """Run the tool as the model would, and return what the user is told too."""
-    paths = ProjectPaths(root)
-    notices: list[str] = []
-    tools = build_tools(paths, Limits())
-    executor = Executor(tools, Permissions(paths), notices.append)
-    call = ToolCall("1", "find_files", json.dumps({"pattern": pattern}))
-    return asyncio.run(executor.execute(call)), notices
+    return call_tool(root, "find_files", {"pattern": pattern})
 
 
 def refuse_listing(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
@@ -258,7 +248,7 @@ def test_link_that_leads_nowhere_is_not_a_file(tmp_path: Path) -> None:
     assert find_files(tmp_path, "*.py") == ["a.py"]
 
 
-@pytest.mark.parametrize("name", sorted(SKIPPED_FOLDERS))
+@pytest.mark.parametrize("name", SKIPPED_FOLDERS)
 def test_skipped_folder(tmp_path: Path, name: str) -> None:
     """C26, C27"""
     add_file(tmp_path / name / "pkg" / "a.txt")

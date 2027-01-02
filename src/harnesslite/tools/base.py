@@ -41,8 +41,12 @@ def existing_path(paths: ProjectPaths, name: str) -> Path:
     check = paths.check(name)
     if check.status != "ok":
         raise ToolError("The path changed after it was checked.")
-    if not check.real.exists():
-        raise ToolError(f"{name} does not exist.")
+    try:
+        check.real.stat()  # unlike exists(), always reports a folder it cannot enter
+    except (FileNotFoundError, NotADirectoryError):
+        raise ToolError(f"{name} does not exist.") from None
+    except OSError as error:
+        raise ToolError(f"{name} cannot be read: {error.strerror}") from None
     return check.real
 
 

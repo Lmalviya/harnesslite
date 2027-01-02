@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from helpers import add_file, call_tool, folder_mode
 
 from harnesslite.paths import ProjectPaths
 from harnesslite.permissions import READ_TOOLS, Permissions
@@ -31,12 +32,33 @@ def test_permissions_and_tools_name_the_same_tools(tmp_path: Path) -> None:
         ("list_directory", "..", "deny"),
         ("find_files", ".", "allow"),
         ("find_files", ".aws", "deny"),
+        ("search_text", ".", "allow"),
+        ("search_text", ".env", "deny"),
+        ("search_text", "..", "deny"),
         ("no_such_tool", "a.txt", "deny"),
     ],
 )
 def test_permissions(tmp_path: Path, tool: str, path: str, kind: str) -> None:
     decision = Permissions(ProjectPaths(tmp_path)).decide(ToolRequest(tool, path))
     assert decision.kind == kind
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("read_file", {}),
+        ("list_directory", {}),
+        ("search_text", {"pattern": "text"}),
+    ],
+)
+def test_path_in_a_locked_folder(
+    tmp_path: Path, tool: str, args: dict[str, object]
+) -> None:
+    add_file(tmp_path / "locked" / "a.txt")
+    with folder_mode(tmp_path / "locked", 0o000):
+        result, _ = call_tool(tmp_path, tool, {"path": "locked/a.txt", **args})
+    assert result.is_error
+    assert "locked/a.txt cannot be read: Permission denied" in result.text
 
 
 def test_schemas_are_flat(tmp_path: Path) -> None:

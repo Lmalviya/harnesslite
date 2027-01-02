@@ -3,7 +3,7 @@
 from harnesslite.paths import ProjectPaths
 from harnesslite.tools.base import PreparedCall, Tool, ToolError
 from harnesslite.tools.files import ReadFile
-from harnesslite.tools.search import FindFiles, ListDirectory
+from harnesslite.tools.search import FindFiles, ListDirectory, SearchText
 from harnesslite.types import Limits
 
 __all__ = ["PreparedCall", "Tool", "ToolError", "build_tools"]
@@ -14,4 +14,5 @@ def build_tools(paths: ProjectPaths, limits: Limits) -> list[Tool]:
         ReadFile(paths, limits),
         ListDirectory(paths, limits),
         FindFiles(paths, limits),
+        SearchText(paths, limits),
     ]

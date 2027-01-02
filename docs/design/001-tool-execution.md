@@ -54,6 +54,9 @@ Covers C13–C54, C80 and C94. Running an approved command is in [002: Commands]
 - Find, search and list share one directory walker, which calls `check` on every entry. It counts hidden items, omits links that lead outside, and does not descend into linked folders, which avoids cycles.
 - The walker also leaves out the skipped folders, unless the given path is one of them or inside one (C26, C27).
 - `find_files` compares its pattern with each file's path from the project folder, one name at a time and case-sensitively. `**` stands for any number of folders, and a pattern without a slash is treated as if it started with `**/`.
+- `search_text` tests its expression on each line separately, with Python's `re`. Its path can be a folder or a single file. Each file is checked again just before it is opened, and its matches are kept only if the whole file is text. Files that are not text, or cannot be read, are counted in a note without their names.
+- Python only warns about expressions such as `[[:digit:]]`, then matches something else. `search_text` refuses them with advice.
+- A long matching line shows its first 500 characters, even if the match comes later.
 - Each tool stops at its limit from `Limits` and adds a line saying how to get the rest.
 - A file that contains a NUL byte or is not valid UTF-8 is treated as binary. Text in older encodings is therefore refused.
 
