@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -6,9 +7,11 @@ import pytest
 from harnesslite.executor import Executor
 from harnesslite.paths import ProjectPaths
 from harnesslite.permissions import Permissions
-from harnesslite.tools import PreparedCall
+from harnesslite.tools import PreparedCall, build_tools
 from harnesslite.types import (
     Decision,
+    Facts,
+    Limits,
     Preview,
     ToolCall,
     ToolRequest,
@@ -34,7 +37,7 @@ class StubTool:
         self.previewed = True
         return Preview("what will change")
 
-    async def run(self) -> ToolResult:
+    async def run(self, preview: Preview | None) -> ToolResult:
         self.ran = True
         if self.bug:
             raise KeyError("internal detail")
@@ -101,6 +104,21 @@ def test_rejected_call_does_not_run(tmp_path: Path) -> None:
     assert not tool.ran
     assert result.is_error
     assert "The user rejected this" in result.text
+
+
+def test_file_changed_twice_is_recorded_once(tmp_path: Path) -> None:
+    async def approve(preview: Preview) -> bool:
+        return True
+
+    paths = ProjectPaths(tmp_path)
+    permissions = Permissions(paths, user_present=True)
+    tools = build_tools(paths, Limits())
+    executor = Executor(tools, permissions, pytest.fail, approve)
+    for content in ("one", "two"):
+        arguments = json.dumps({"path": "a.txt", "content": content})
+        asyncio.run(executor.execute(ToolCall("1", "write_file", arguments)))
+    assert (tmp_path / "a.txt").read_text() == "two"
+    assert executor.facts == Facts(files_changed=("a.txt",))
 
 
 def test_tool_without_a_preview_never_runs(tmp_path: Path) -> None:

@@ -208,7 +208,7 @@ Control characters in diffs, commands, file paths and model-written text are sho
 | Conversation exceeds the model's context size | Stop with a clear message that suggests starting a new session. No automatic summarizing. |
 | Edit target text is missing or matches more than one place | No change is made, and the agent is told which of the two happened. |
 | File changes on disk between showing the diff and approval | Not overwritten. The agent is told to read it again. This includes a file that is created or deleted in that time. |
-| Binary file | `read_file` and `edit_file` refuse it. `search_text` skips it. |
+| Binary file | `read_file` and `edit_file` refuse it, and `write_file` does not replace it, because no diff can show what would be lost. `search_text` skips it. |
 | File larger than the read limit | Truncated, and the agent is told so and how to read the next lines. |
 | Invalid line range, glob or regular expression | Error returned to the agent. |
 | Find, search or list has no results | The agent is told that nothing was found, and how many hidden items were omitted. |

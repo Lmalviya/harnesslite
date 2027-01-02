@@ -52,6 +52,7 @@ class Preview:
     """What the user sees before approving a call."""
 
     text: str
+    before: bytes | None = None  # the file at that moment, None if it was missing
 
 
 @dataclass(frozen=True)

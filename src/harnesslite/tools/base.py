@@ -29,7 +29,9 @@ class PreparedCall(Protocol):
         """Say what would change. Only tools that need approval have one."""
         raise ToolError("This tool cannot show what it would change.")
 
-    async def run(self) -> ToolResult: ...
+    async def run(self, preview: Preview | None) -> ToolResult:
+        """Do it. Gets the approved preview, or None if no approval was needed."""
+        ...
 
 
 class Tool(Protocol):

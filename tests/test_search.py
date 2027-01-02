@@ -14,7 +14,7 @@ from harnesslite.types import Limits, ToolRequest
 
 def list_directory(root: Path, path: str = ".", depth: int | None = None) -> list[str]:
     tool = ListDirectory(ProjectPaths(root), Limits())
-    result = asyncio.run(tool.validate({"path": path, "depth": depth}).run())
+    result = asyncio.run(tool.validate({"path": path, "depth": depth}).run(None))
     return result.text.splitlines()
 
 
@@ -181,7 +181,7 @@ def test_listing_hidden_files_can_be_cancelled(tmp_path: Path) -> None:
 
     async def cancel_early() -> None:
         tool = ListDirectory(ProjectPaths(tmp_path), Limits())
-        task = asyncio.ensure_future(tool.validate({"path": "."}).run())
+        task = asyncio.ensure_future(tool.validate({"path": "."}).run(None))
         await asyncio.sleep(0)
         task.cancel()
         await task

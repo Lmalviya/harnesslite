@@ -433,7 +433,7 @@ def test_search_without_matches_can_be_cancelled(tmp_path: Path) -> None:
     async def cancel_early() -> None:
         tools = build_tools(ProjectPaths(tmp_path), Limits())
         tool = next(tool for tool in tools if tool.spec.name == "find_files")
-        task = asyncio.ensure_future(tool.validate({"pattern": "*.py"}).run())
+        task = asyncio.ensure_future(tool.validate({"pattern": "*.py"}).run(None))
         await asyncio.sleep(0)
         task.cancel()
         await task

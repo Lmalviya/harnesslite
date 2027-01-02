@@ -235,7 +235,7 @@ def cancel_at_first_pause(root: Path, args: dict[str, str]) -> None:
     async def cancel_early() -> None:
         tools = build_tools(ProjectPaths(root), Limits())
         tool = next(tool for tool in tools if tool.spec.name == "search_text")
-        task = asyncio.ensure_future(tool.validate(args).run())
+        task = asyncio.ensure_future(tool.validate(args).run(None))
         await asyncio.sleep(0)
         task.cancel()
         await task
