@@ -5,7 +5,6 @@ import asyncio
 import io
 import os
 import sys
-import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TextIO
@@ -18,15 +17,18 @@ from harnesslite.executor import Executor
 from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
+from harnesslite.report import make_visible, render
 from harnesslite.tools import build_tools
-from harnesslite.types import Limits, Outcome, Preview, ProviderError
+from harnesslite.types import Facts, Limits, Outcome, Preview, ProviderError
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
 EXIT_TURN_LIMIT = 3
 EXIT_INTERRUPTED = 130
 
-BIDI_CONTROLS = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+NOTHING_DONE = "No files changed, no commands run."
+
+Show = Callable[[str, TextIO], None]  # prints without the key
 
 
 def open_provider(config: Config) -> Provider:
@@ -55,7 +57,7 @@ def run(
 
     def show(text: str, stream: TextIO) -> None:
         text = text.replace(key, "[API key]") if key else text
-        print(_visible(text), file=stream)
+        print(make_visible(text), file=stream)
 
     async def approve(preview: Preview) -> bool:
         # Not stderr, which may be redirected while a user is present.
@@ -81,14 +83,14 @@ def run(
             approve=approve,
         )
         agent = Agent(make_provider(config), executor, config.max_turns)
-        outcome = asyncio.run(agent.run(args.prompt))
+        outcome = _work(agent, executor, args.prompt, show)
     except (ConfigError, IgnoreFileError, ProviderError) as error:
         show(f"Error: {error}", sys.stderr)
         return EXIT_FAILURE
     except KeyboardInterrupt:
         show("Interrupted.", sys.stderr)
         return EXIT_INTERRUPTED
-    return _show_outcome(outcome, config.max_turns, show)
+    return _finish(outcome, config.max_turns, show)
 
 
 def main() -> None:
@@ -107,30 +109,34 @@ def _is_terminal(stream: TextIO | None) -> bool:
     return stream is not None and stream.isatty()
 
 
-def _show_outcome(
-    outcome: Outcome, max_turns: int, show: Callable[[str, TextIO], None]
-) -> int:
-    """Print how the run ended and return the exit code."""
+def _work(agent: Agent, executor: Executor, prompt: str, show: Show) -> Outcome:
+    """Run the prompt and show what happened, even if an error ends the run."""
+    outcome = Outcome(finished=False)
+    try:
+        outcome = asyncio.run(agent.run(prompt))
+    finally:
+        _show_result(executor.facts, outcome, show)
+    return outcome
+
+
+def _show_result(facts: Facts, outcome: Outcome, show: Show) -> None:
+    if facts != Facts():
+        show(render(facts, outcome), sys.stdout)
+        return
+    if outcome.text:
+        show(outcome.text, sys.stdout)
+    # Not stdout, so that a saved answer holds only the answer.
+    show(NOTHING_DONE, sys.stderr)
+
+
+def _finish(outcome: Outcome, max_turns: int, show: Show) -> int:
+    """Warn about an incomplete answer and return the exit code."""
     if not outcome.finished:
-        if outcome.text:
-            show(outcome.text, sys.stdout)
         show(f"Stopped: reached the limit of {max_turns} turns.", sys.stderr)
         return EXIT_TURN_LIMIT
-    show(outcome.text, sys.stdout)
     if outcome.cut_off:
         show("Warning: the model reached its output limit mid-answer.", sys.stderr)
     return EXIT_OK
-
-
-def _visible(text: str) -> str:
-    """Show characters that could control the terminal or reverse text."""
-    return "".join(
-        ascii(char)[1:-1]
-        if (unicodedata.category(char) == "Cc" and char not in "\n\t")
-        or unicodedata.bidirectional(char) in BIDI_CONTROLS
-        else char
-        for char in text.replace("\r\n", "\n")
-    )
 
 
 def _turns(text: str) -> int:
