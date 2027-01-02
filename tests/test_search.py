@@ -85,6 +85,19 @@ def test_hidden_items_are_counted_but_not_named(tmp_path: Path) -> None:
     assert list_directory(tmp_path) == ["src/", "[Hidden items omitted: 3]"]
 
 
+def test_ignored_items_are_counted_but_not_named(tmp_path: Path) -> None:
+    """C49, C50"""
+    (tmp_path / ".harnessignore").write_text("private.txt\ninternal/")
+    add_file(tmp_path / "private.txt")
+    add_file(tmp_path / "internal" / "a.txt")
+    add_file(tmp_path / "src" / "private.txt")
+    assert list_directory(tmp_path) == [
+        ".harnessignore",
+        "src/",
+        "[Hidden items omitted: 3]",
+    ]
+
+
 def test_only_hidden_items(tmp_path: Path) -> None:
     """C29, C49"""
     add_file(tmp_path / ".env")

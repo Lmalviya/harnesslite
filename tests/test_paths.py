@@ -1,11 +1,12 @@
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from helpers import link_folder
 
-from harnesslite.paths import ProjectPaths, check_start_dir
+from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 
 HIDDEN_FILES = [
     *(".env", ".env.local", ".envrc", "a.pem", "a.key", "a.p12", "a.pfx", "a.jks"),
@@ -137,6 +138,194 @@ def test_start_dir(tmp_path: Path) -> None:
     for refused in (home, home.parent, Path(home.anchor), project / "link"):
         assert check_start_dir(refused, home), refused
     assert check_start_dir(project, home) is None
+
+
+def write_rules(root: Path, rules: str) -> None:
+    (root / ".harnessignore").write_bytes(rules.encode())
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_ignore_file(root: Path, newline: str) -> None:
+    """C50"""
+    write_rules(root, newline.join(["\ufeffprivate.txt", "# note", "", "internal/"]))
+    (root / "internal").mkdir()
+    (root / "sub").mkdir()
+    for raw in (
+        *("private.txt", "sub/private.txt", "PRIVATE.txt", "sub/../private.txt"),
+        *("internal", "internal/", "internal/a/b.txt", "Internal/a.txt"),
+        str(root / "private.txt"),
+    ):
+        assert status(root, raw) == "hidden", raw
+    for raw in (".", "a.txt", "sub", "private.txt.md", "sub/internal", "note"):
+        assert status(root, raw) == "ok", raw
+
+
+def test_ignore_rule_for_one_place(root: Path) -> None:
+    write_rules(root, "/top.txt\ndocs/*.md")
+    assert status(root, "top.txt") == "hidden"
+    assert status(root, "docs/a.md") == "hidden"
+    assert status(root, "sub/top.txt") == "ok"
+    assert status(root, "docs/sub/a.md") == "ok"
+
+
+def test_ignore_rule_in_another_unicode_form(root: Path) -> None:
+    write_rules(root, "caf\u00e9.txt")
+    assert status(root, "cafe\u0301.txt") == "hidden"
+
+
+def test_ignore_file_cannot_reveal_built_in_names(root: Path) -> None:
+    """C51"""
+    write_rules(root, "!.env\n!.aws/\n!.aws/**")
+    assert status(root, ".env") == "hidden"
+    assert status(root, ".aws/a.txt") == "hidden"
+
+
+def test_exceptions_in_the_ignore_file(root: Path) -> None:
+    write_rules(root, "*.log\n!keep.log\ninternal/\n!internal/ok.txt")
+    assert status(root, "a.log") == "hidden"
+    assert status(root, "keep.log") == "ok"
+    assert status(root, "internal/ok.txt") == "hidden"
+
+
+def test_links_and_the_ignore_file(root: Path) -> None:
+    """C50"""
+    write_rules(root, "internal/\nalias/")
+    (root / "internal").mkdir()
+    (root / "src").mkdir()
+    link_folder(root / "open", root / "internal")
+    link_folder(root / "alias", root / "src")
+    assert status(root, "open/a.txt") == "hidden"
+    assert status(root, "alias/a.txt") == "hidden"
+    assert status(root, "src/a.txt") == "ok"
+
+
+def test_ignore_file_is_read_once(root: Path) -> None:
+    write_rules(root, "private.txt")
+    paths = ProjectPaths(root)
+    (root / ".harnessignore").unlink()
+    assert paths.check("private.txt").status == "hidden"
+
+
+# The expected results are what "git check-ignore" gives for the same rules.
+@pytest.mark.parametrize(
+    ("rules", "hidden", "visible"),
+    [
+        (["!docs/**", "docs/private/"], ["docs/private/a"], ["docs/a"]),
+        (["!*", "internal"], ["internal/a", "b/internal/a"], ["a"]),
+        (["a", "!/a"], ["b/a/c"], ["a/c"]),
+        (["d.*", "!b/"], ["b/d.md"], ["b/c"]),
+        (["*", "!*/", "!*.py"], ["a/b.txt"], ["a/b.py", "b.py"]),
+        (["/*", "!/src/", "/src/*", "!/src/ok"], ["a", "src/a"], ["src/ok"]),
+        (["docs/**", "!docs/ok"], ["docs/a", "docs/b/ok"], ["docs/ok"]),
+        (["docs/*", "!docs/ok"], ["docs/a/ok"], ["docs/ok"]),
+        (["a/**/c"], ["a/c", "a/b/c", "a/b/b/c/d"], ["c", "b/a/c"]),
+        (["**/a/b"], ["a/b", "c/a/b"], ["a/c/b"]),
+        (["a/**"], ["a/b", "a/b/c"], ["b/a/c"]),
+        (["?.md", "[!a].txt", "[^a].csv"], ["a.md", "b.txt", "b.csv"], ["a.txt"]),
+        (["[a-c]1", "[]]"], ["b1", "]"], ["d1", "a]"]),
+    ],
+)
+def test_rules_work_like_git(
+    root: Path, rules: list[str], hidden: list[str], visible: list[str]
+) -> None:
+    """C50"""
+    write_rules(root, "\n".join(rules))
+    assert {raw: status(root, raw) for raw in hidden} == dict.fromkeys(hidden, "hidden")
+    assert {raw: status(root, raw) for raw in visible} == dict.fromkeys(visible, "ok")
+
+
+def test_everything_inside_a_folder_does_not_hide_the_folder(root: Path) -> None:
+    (root / "docs").mkdir()
+    write_rules(root, "docs/**")
+    assert status(root, "docs") == "ok"
+
+
+def test_ignore_file_can_hide_a_built_in_exception(root: Path) -> None:
+    write_rules(root, ".env.example")
+    assert status(root, ".env.example") == "hidden"
+    assert status(root, ".env.sample") == "ok"
+
+
+@pytest.mark.parametrize(
+    ("rule", "name"),
+    [
+        ("stra?e.txt", "stra\u00dfe.txt"),
+        ("[\u00df].txt", "\u00df.txt"),
+        ("x\u2028y.txt", "x\u2028y.txt"),
+        ("x\u0085y.txt", "x\u0085y.txt"),
+        ("private.txt", "a\nb/private.txt"),
+        ("private.txt  ", "private.txt"),
+        ("[A-C].txt", "b.txt"),
+    ],
+)
+def test_rules_with_unusual_characters(root: Path, rule: str, name: str) -> None:
+    write_rules(root, rule)
+    # Windows cannot open a name with a line break, but it is still compared.
+    assert status(root, name) == "hidden"
+
+
+def test_comment_may_contain_what_a_rule_may_not(root: Path) -> None:
+    write_rules(root, "# not \\ a [ rule # at all\nprivate.txt")
+    assert status(root, "private.txt") == "hidden"
+
+
+def test_rule_with_many_wildcards_is_fast(root: Path) -> None:
+    write_rules(root, "*a" * 30 + "b\n" + "**/a/" * 30 + "b")
+    paths = ProjectPaths(root)
+    start = time.perf_counter()
+    assert paths.check("a" * 200).status == "ok"
+    assert paths.check("a/" * 60 + "c").status == "ok"
+    assert time.perf_counter() - start < 5
+
+
+@pytest.mark.parametrize(
+    ("rule", "problem"),
+    [
+        ("docs\\a.txt", "backslashes"),
+        ("[[:digit:]].txt", "character classes"),
+        *((rule, "from the project folder") for rule in ("!", "/", "./a", "../a")),
+        *((rule, "from the project folder") for rule in ("a//b", "//a", "a//", "a/.")),
+        *((rule, "space before") for rule in (" a", "! a")),
+        *((rule, "its own line") for rule in ("a # note", "a\t# note")),
+        *((rule, "no matching") for rule in ("a[", "[a/b]")),
+        *((rule, "range") for rule in ("[z-a]", "[A-z]", "[A-_]")),
+        ("a/***", "not supported"),
+    ],
+)
+def test_bad_ignore_rule(root: Path, rule: str, problem: str) -> None:
+    write_rules(root, f"ok.txt\n{rule}")
+    with pytest.raises(IgnoreFileError, match=f"line 2: .*{problem}"):
+        ProjectPaths(root)
+
+
+def test_unreadable_ignore_file(root: Path) -> None:
+    for encoding in ("utf-16", "utf-16-le"):
+        (root / ".harnessignore").write_bytes("private.txt".encode(encoding))
+        with pytest.raises(IgnoreFileError, match="not a UTF-8"):
+            ProjectPaths(root)
+    (root / ".harnessignore").unlink()
+    (root / ".harnessignore").mkdir()
+    with pytest.raises(IgnoreFileError, match="cannot be read"):
+        ProjectPaths(root)
+
+
+def test_ignore_file_that_cannot_be_looked_up(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(path: Path) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "lstat", fail)
+    with pytest.raises(IgnoreFileError, match="Permission denied"):
+        ProjectPaths(root)
+
+
+def test_ignore_file_that_is_a_broken_link(root: Path, tmp_path: Path) -> None:
+    (tmp_path / "gone").mkdir()
+    link_folder(root / ".harnessignore", tmp_path / "gone")
+    (tmp_path / "gone").rmdir()
+    with pytest.raises(IgnoreFileError, match="cannot be read"):
+        ProjectPaths(root)
 
 
 @windows_only

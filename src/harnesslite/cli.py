@@ -13,7 +13,7 @@ from typing import TextIO
 from harnesslite.agent import Agent
 from harnesslite.config import Config, ConfigError, Flags, load, positive_int
 from harnesslite.executor import Executor
-from harnesslite.paths import ProjectPaths, check_start_dir
+from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
 from harnesslite.tools import build_tools
@@ -62,7 +62,7 @@ def run(
         )
         agent = Agent(make_provider(config), executor, config.max_turns)
         outcome = asyncio.run(agent.run(args.prompt))
-    except (ConfigError, ProviderError) as error:
+    except (ConfigError, IgnoreFileError, ProviderError) as error:
         show(f"Error: {error}", sys.stderr)
         return EXIT_FAILURE
     except KeyboardInterrupt:
