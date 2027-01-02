@@ -78,14 +78,20 @@ class ProjectPaths:
             return PathCheck("invalid", real)
         if not real.is_relative_to(self._root):
             return PathCheck("outside", real)
-        real_parts = real.relative_to(self._root).parts
-        if _is_hidden(written_parts) or _is_hidden(real_parts):
-            return PathCheck("hidden", real)
-        is_folder = os.path.isdir(real)
-        # A set, because both are usually the same path.
-        if any(self._is_ignored(p, is_folder) for p in {tidy_parts, real_parts}):
+        if self._is_hidden_here(written_parts, tidy_parts, real):
             return PathCheck("hidden", real)
         return PathCheck("ok", real)
+
+    def _is_hidden_here(
+        self, written_parts: Sequence[str], tidy_parts: tuple[str, ...], real: Path
+    ) -> bool:
+        """Whether a built-in name or .harnessignore hides a path in the project."""
+        real_parts = real.relative_to(self._root).parts
+        if _is_hidden(written_parts) or _is_hidden(real_parts):
+            return True
+        is_folder = os.path.isdir(real)
+        # A set, because both are usually the same path.
+        return any(self._is_ignored(p, is_folder) for p in {tidy_parts, real_parts})
 
     def _parts_below_root(self, path: Path) -> tuple[str, ...]:
         # Folders above the project do not count, even if their names are hidden.
@@ -155,15 +161,7 @@ def _parse_rules(text: str) -> list[IgnoreRule]:
 def _parse_rule(line: str) -> IgnoreRule:
     """Read one rule. Refuse any that would not hide what its author expects."""
     text = line.removeprefix("!")
-    if "\\" in text:
-        raise ValueError('backslashes are not supported. Use "/" between folders.')
-    if text[:1].isspace():
-        raise ValueError("remove the space before the rule.")
-    if re.search(r"\s#", text):
-        raise ValueError("put the comment on its own line.")
-    if "***" in text:
-        raise ValueError('"***" is not supported. Use "*" or "**".')
-
+    _check_syntax(text)
     path = text.removesuffix("/")
     parts = path.removeprefix("/").split("/")
     if any(part in ("", ".", "..") for part in parts):
@@ -180,6 +178,18 @@ def _parse_rule(line: str) -> IgnoreRule:
         folders_only=text.endswith("/"),
         hides=not line.startswith("!"),
     )
+
+
+def _check_syntax(text: str) -> None:
+    """Refuse what other tools accept in a rule, or what is likely a mistake."""
+    if "\\" in text:
+        raise ValueError('backslashes are not supported. Use "/" between folders.')
+    if text[:1].isspace():
+        raise ValueError("remove the space before the rule.")
+    if re.search(r"\s#", text):
+        raise ValueError("put the comment on its own line.")
+    if "***" in text:
+        raise ValueError('"***" is not supported. Use "*" or "**".')
 
 
 def _check_brackets(part: str) -> None:
@@ -222,7 +232,8 @@ def _is_hidden(parts: Sequence[str]) -> bool:
 
 def _is_windows_special(part: str) -> bool:
     """Whether Windows reads the name as a data stream or a device."""
-    return ":" in part or _matches(_normalize(part.split(".")[0]), WINDOWS_DEVICES)
+    stem = part.split(".", maxsplit=1)[0]
+    return ":" in part or _matches(_normalize(stem), WINDOWS_DEVICES)
 
 
 def _normalize(name: str) -> str:

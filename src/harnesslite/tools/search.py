@@ -46,36 +46,48 @@ class Walker:
         folders = deque([(start, 1)])
         while folders:
             folder, level = folders.popleft()
-            folder_check = self._paths.check(str(folder))
-            # The folder may have been replaced by a link since it was listed.
-            if folder_check.status != "ok":
+            listing = self._list_folder(folder, is_start=folder == start)
+            if listing is None:
                 self.unreadable.append(folder)
                 continue
-            real_folder = folder_check.real
-            try:
-                names = sorted(os.listdir(real_folder))
-            except OSError:
-                if folder == start:
-                    raise
-                self.unreadable.append(folder)
-                continue
+            real_folder, names = listing
             for name in names:
                 await asyncio.sleep(0)  # lets Ctrl+C stop a long walk
                 path = folder / name
-                check = self._paths.check(str(path))
-                if check.status == "hidden":
-                    self.hidden += 1
-                if check.status != "ok":
+                real = self._visible_path(path)
+                if real is None:
                     continue
-                is_folder = os.path.isdir(check.real)  # never raises
+                is_folder = os.path.isdir(real)  # never raises
                 if is_folder and name in SKIPPED_FOLDERS:
                     continue
                 yield Entry(path, is_folder)
                 # Comparing paths also recognizes Windows junctions. Linked folders
                 # are not entered, because they could lead back here.
-                is_link = check.real != real_folder / name
+                is_link = real != real_folder / name
                 if is_folder and not is_link and level < depth:
                     folders.append((path, level + 1))
+
+    def _list_folder(
+        self, folder: Path, is_start: bool
+    ) -> tuple[Path, list[str]] | None:
+        """Return the real folder and its names, or None. The start folder may raise."""
+        check = self._paths.check(str(folder))
+        # The folder may have been replaced by a link since it was listed.
+        if check.status != "ok":
+            return None
+        try:
+            return check.real, sorted(os.listdir(check.real))
+        except OSError:
+            if is_start:
+                raise
+            return None
+
+    def _visible_path(self, path: Path) -> Path | None:
+        """Return the real path, or None if it must not be shown. Count hidden ones."""
+        check = self._paths.check(str(path))
+        if check.status == "hidden":
+            self.hidden += 1
+        return check.real if check.status == "ok" else None
 
 
 def _path_text(path: Path, is_folder: bool) -> str:
@@ -136,13 +148,21 @@ class _PreparedList:
 
         if not lines:
             lines.append("[Nothing was found.]")
+        lines += self._notes(walker, truncated)
+        return ToolResult("\n".join(lines))
+
+    def _notes(self, walker: Walker, truncated: bool) -> list[str]:
+        """Say what the list leaves out."""
+        notes = []
         if truncated:
-            lines.append(
+            notes.append(
                 f"[Truncated: only the first {self.max_entries} entries are shown. "
                 "To see more, list a subfolder or use a smaller depth.]"
             )
         if walker.hidden:
-            lines.append(f"[Hidden items omitted: {walker.hidden}]")
-        for folder in walker.unreadable:
-            lines.append(f"[{_path_text(folder, is_folder=True)} could not be opened.]")
-        return ToolResult("\n".join(lines))
+            notes.append(f"[Hidden items omitted: {walker.hidden}]")
+        notes.extend(
+            f"[{_path_text(folder, is_folder=True)} could not be opened.]"
+            for folder in walker.unreadable
+        )
+        return notes

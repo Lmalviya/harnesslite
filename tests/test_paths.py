@@ -114,6 +114,20 @@ def test_invalid_path(root: Path) -> None:
     assert status(root, "a\0b") != "ok"
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("../.env", "outside"),
+        (".env/../a.txt", "hidden"),
+        ("private.txt/../a.txt", "ok"),
+        ("a\0b", "invalid"),
+    ],
+)
+def test_first_check_that_applies_decides(root: Path, raw: str, expected: str) -> None:
+    write_rules(root, "private.txt")
+    assert status(root, raw) == expected
+
+
 @pytest.mark.parametrize("raw", [".env.", ".env ", ".ENV. .", ".aws./a.txt"])
 def test_trailing_dots_and_spaces(root: Path, raw: str) -> None:
     """C48"""

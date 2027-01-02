@@ -59,7 +59,7 @@ def test_unreachable() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")
 
-    with pytest.raises(ProviderError, match="http://test/v1.*connection refused"):
+    with pytest.raises(ProviderError, match=r"http://test/v1.*connection refused"):
         ask(handler)
 
 
