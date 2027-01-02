@@ -36,8 +36,11 @@ def test_key_comes_from_environment_and_is_not_in_repr() -> None:
 
 @pytest.mark.parametrize(
     ("flag", "env", "expected"),
-    [(None, {}, DEFAULT_MAX_TURNS), (None, {"HARNESSLITE_MAX_TURNS": "7"}, 7)]
-    + [(3, {"HARNESSLITE_MAX_TURNS": "7"}, 3)],
+    [
+        (None, {}, DEFAULT_MAX_TURNS),
+        (None, {"HARNESSLITE_MAX_TURNS": "7"}, 7),
+        (3, {"HARNESSLITE_MAX_TURNS": "7"}, 3),
+    ],
 )
 def test_max_turns(flag: int | None, env: dict[str, str], expected: int) -> None:
     assert load(Flags(max_turns=flag), {**ENV, **env}).max_turns == expected

@@ -121,6 +121,35 @@ def test_long_line_can_be_skipped(tmp_path: Path) -> None:
     assert read(tmp_path, start_line=3) == "three\n"
 
 
+def test_line_of_exactly_the_size_limit_is_returned(tmp_path: Path) -> None:
+    text = "x" * 51_199 + "\n"
+    (tmp_path / "a.txt").write_bytes(text.encode())
+    assert read(tmp_path) == text
+
+
+def test_line_one_byte_over_the_size_limit_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_bytes(b"x" * 51_200 + b"\n")
+    with pytest.raises(ToolError, match=r"limit of 51200 bytes and cannot be read\.$"):
+        read(tmp_path)
+
+
+def test_hint_to_skip_a_long_line_keeps_the_end(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_bytes(b"x" * 60_000 + b"\nb\nc\n")
+    with pytest.raises(ToolError, match=r"start_line=2 and end_line=2\.$"):
+        read(tmp_path, end_line=2)
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"), [(b"ok\n\0", "binary"), (b"ok\n\xc3", "not a UTF-8")]
+)
+def test_bad_content_after_the_wanted_lines_is_refused(
+    tmp_path: Path, content: bytes, expected: str
+) -> None:
+    (tmp_path / "a.txt").write_bytes(content)
+    with pytest.raises(ToolError, match=expected):
+        read(tmp_path, end_line=1)
+
+
 def test_character_split_between_pieces(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_bytes("é".encode() * 60_000 + b"\nend")
     assert read(tmp_path, start_line=2) == "end"

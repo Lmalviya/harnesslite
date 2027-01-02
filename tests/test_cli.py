@@ -240,6 +240,15 @@ def test_turn_limit_shows_the_last_text(capsys: pytest.CaptureFixture[str]) -> N
     assert capsys.readouterr().out == "So far\n"
 
 
+def test_key_is_not_printed_at_the_turn_limit(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    provider = OneReply(ModelResponse(f"It is {KEY}", (ToolCall("1", "nope", "{}"),)))
+    env = {"HARNESSLITE_API_KEY": KEY}
+    assert run([*ARGS, "--max-turns", "1"], env, lambda config: provider) == 3
+    assert capsys.readouterr().out == "It is [API key]\n"
+
+
 def test_cut_off_answer_gives_a_warning(capsys: pytest.CaptureFixture[str]) -> None:
     provider = OneReply(ModelResponse("Hel", cut_off=True))
     assert run(ARGS, {}, lambda config: provider) == 0

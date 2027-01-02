@@ -17,7 +17,7 @@ from harnesslite.paths import IgnoreFileError, ProjectPaths, check_start_dir
 from harnesslite.permissions import Permissions
 from harnesslite.provider import OpenAIProvider, Provider
 from harnesslite.tools import build_tools
-from harnesslite.types import Limits, ProviderError
+from harnesslite.types import Limits, Outcome, ProviderError
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -68,15 +68,7 @@ def run(
     except KeyboardInterrupt:
         show("Interrupted.", sys.stderr)
         return EXIT_INTERRUPTED
-    if not outcome.finished:
-        if outcome.text:
-            show(outcome.text, sys.stdout)
-        show(f"Stopped: reached the limit of {config.max_turns} turns.", sys.stderr)
-        return EXIT_TURN_LIMIT
-    show(outcome.text, sys.stdout)
-    if outcome.cut_off:
-        show("Warning: the model reached its output limit mid-answer.", sys.stderr)
-    return EXIT_OK
+    return _show_outcome(outcome, config.max_turns, show)
 
 
 def main() -> None:
@@ -86,6 +78,21 @@ def main() -> None:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(run(sys.argv[1:], os.environ))
+
+
+def _show_outcome(
+    outcome: Outcome, max_turns: int, show: Callable[[str, TextIO], None]
+) -> int:
+    """Print how the run ended and return the exit code."""
+    if not outcome.finished:
+        if outcome.text:
+            show(outcome.text, sys.stdout)
+        show(f"Stopped: reached the limit of {max_turns} turns.", sys.stderr)
+        return EXIT_TURN_LIMIT
+    show(outcome.text, sys.stdout)
+    if outcome.cut_off:
+        show("Warning: the model reached its output limit mid-answer.", sys.stderr)
+    return EXIT_OK
 
 
 def _visible(text: str) -> str:

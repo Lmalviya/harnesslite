@@ -2,6 +2,7 @@
 
 import asyncio
 import codecs
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -73,22 +74,19 @@ class _PreparedRead:
         return path
 
     async def _read(self, file: BinaryIO) -> ToolResult:
-        """Check the whole file, but keep only the lines to return in memory."""
+        lines, total = await self._select_lines(file)
+        return ToolResult(self._format(lines, total))
+
+    async def _select_lines(self, file: BinaryIO) -> tuple[list[bytes], int]:
+        """Return the wanted lines within the limits, and how many the file has."""
         start, end_line = self.arguments.start_line, self.arguments.end_line
         max_lines, max_bytes = self.limits.read_lines, self.limits.read_bytes
-        decoder = codecs.getincrementaldecoder("utf-8")()
         selected: list[bytes] = []
         size = 0
         total = 0  # lines seen so far
         line_ended = True
-        # A line within the size limit is always one piece. A longer one is split.
-        pieces = iter(partial(file.readline, max_bytes + 1), b"")
-        for number, piece in enumerate(pieces, 1):
-            if number % PIECES_PER_PAUSE == 0:
-                await asyncio.sleep(0)  # lets Ctrl+C stop a long read
-            decoder.decode(piece)
-            if b"\0" in piece:
-                raise ToolError(f"{self.arguments.path} is a binary file.")
+        # Goes through the whole file, but keeps only the selected lines in memory.
+        async for piece in self._checked_pieces(file):
             total += line_ended
             line_ended = piece.endswith(b"\n")
             wanted = start <= total <= (end_line or total)
@@ -96,31 +94,51 @@ class _PreparedRead:
                 size += len(piece)
                 if size <= max_bytes:
                     selected.append(piece)
+        return selected, total
+
+    async def _checked_pieces(self, file: BinaryIO) -> AsyncIterator[bytes]:
+        """Yield the file line by line. Refuse it if it is not UTF-8 text."""
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        # A line within the size limit is always one piece. A longer one is split.
+        pieces = iter(partial(file.readline, self.limits.read_bytes + 1), b"")
+        for number, piece in enumerate(pieces, 1):
+            if number % PIECES_PER_PAUSE == 0:
+                await asyncio.sleep(0)  # lets Ctrl+C stop a long read
+            decoder.decode(piece)
+            if b"\0" in piece:
+                raise ToolError(f"{self.arguments.path} is a binary file.")
+            yield piece
         decoder.decode(b"", final=True)
 
+    def _format(self, lines: list[bytes], total: int) -> str:
+        start, end_line = self.arguments.start_line, self.arguments.end_line
         if total == 0:
-            return ToolResult("[The file is empty.]")
+            return "[The file is empty.]"
         if start > total:
             raise ToolError(f"start_line: the file has only {total} lines")
         end = min(end_line or total, total)
         end_argument = f" and end_line={end}" if end_line else ""
-        if not selected:
-            message = (
-                f"Line {start} is longer than the limit of {max_bytes} bytes "
-                "and cannot be read."
-            )
-            if start < end:
-                message += (
-                    " To skip it, call read_file with "
-                    f"start_line={start + 1}{end_argument}."
-                )
-            raise ToolError(message)
+        if not lines:
+            raise ToolError(self._too_long_message(end, end_argument))
 
-        text = b"".join(selected).decode()
-        last = start + len(selected) - 1
+        text = b"".join(lines).decode()
+        last = start + len(lines) - 1
         if last < end:
             text += (
                 f"\n[Truncated: this is lines {start} to {last} of {total}. "
                 f"To read on, call read_file with start_line={last + 1}{end_argument}.]"
             )
-        return ToolResult(text)
+        return text
+
+    def _too_long_message(self, end: int, end_argument: str) -> str:
+        start = self.arguments.start_line
+        message = (
+            f"Line {start} is longer than the limit of {self.limits.read_bytes} bytes "
+            "and cannot be read."
+        )
+        if start < end:
+            message += (
+                " To skip it, call read_file with "
+                f"start_line={start + 1}{end_argument}."
+            )
+        return message
