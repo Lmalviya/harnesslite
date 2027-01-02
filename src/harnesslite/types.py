@@ -38,7 +38,7 @@ class ToolRequest:
     """What permissions needs to know about a call."""
 
     tool: str
-    path: str
+    target: str  # a path, or the command for bash
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ class Denial:
     """A change that was not allowed."""
 
     tool: str
-    path: str
+    target: str  # a path, or the command for bash
     by: Literal["user", "rule"]
     reason: str = ""  # only for a rule
 
@@ -96,6 +96,7 @@ class Limits:
     search_matches: int = 100
     search_line_chars: int = 500
     command_bytes: int = 30 * 1024
+    command_max_seconds: int = 600
 
 
 class ProviderError(Exception):

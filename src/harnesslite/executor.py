@@ -67,21 +67,21 @@ class Executor:
         if decision.kind == "deny":
             # repr shows control characters instead of sending them to the terminal.
             self._notify(
-                f"Blocked {request.tool} on {request.path!r}: {decision.reason}"
+                f"Blocked {request.tool} on {request.target!r}: {decision.reason}"
             )
             self._record_denial(
-                Denial(request.tool, request.path, "rule", decision.reason)
+                Denial(request.tool, request.target, "rule", decision.reason)
             )
             return ToolResult(decision.reason, is_error=True)
         preview = None
         if decision.kind == "ask":
             preview = prepared.preview()
             if not await self._approve(preview):
-                self._record_denial(Denial(request.tool, request.path, "user"))
+                self._record_denial(Denial(request.tool, request.target, "user"))
                 return ToolResult(REJECTED, is_error=True)
         result = await prepared.run(preview)
         if _is_change(request.tool) and not result.is_error:
-            self._record_changed_file(request.path)
+            self._record_changed_file(request.target)
         return result
 
     def _record_changed_file(self, path: str) -> None:

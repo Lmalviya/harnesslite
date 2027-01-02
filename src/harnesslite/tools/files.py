@@ -239,7 +239,7 @@ class _PreparedChange(PreparedCall):
         """Make the approved change."""
 
     def preview(self) -> Preview:
-        name = self.request.path
+        name = self.request.target
         path = real_path(self.paths, name)
         before = _current_content(path, name)
         self.previewed_path = path
@@ -247,14 +247,14 @@ class _PreparedChange(PreparedCall):
 
     def _link_note(self, path: Path) -> str:
         """Say where the file will really be, if the path does not show it."""
-        name = self.request.path
+        name = self.request.target
         real_name = path.relative_to(self.paths.check(".").real)
         if Path(name) == real_name:
             return ""
         return f"{name!r} leads to {real_name.as_posix()!r}\n"
 
     async def run(self, preview: Preview | None) -> ToolResult:
-        name = self.request.path
+        name = self.request.target
         path = real_path(self.paths, name)
         if preview is None or path != self.previewed_path:
             raise ToolError(PATH_CHANGED)
@@ -268,7 +268,7 @@ class _PreparedWrite(_PreparedChange):
     content: str
 
     def _diff(self, before: bytes | None) -> str:
-        name = self.request.path
+        name = self.request.target
         if before is None:
             return _new_file_diff(name, self.content)
         old_text = _decode_text(before, name)
@@ -278,7 +278,7 @@ class _PreparedWrite(_PreparedChange):
         return _replacement_diff(name, old_text, new_text)
 
     def _apply(self, path: Path, before: bytes | None) -> ToolResult:
-        name = self.request.path
+        name = self.request.target
         if before is None:
             _create_file(path, name, self.content.encode())
             return ToolResult(f"Created {name}.")
@@ -293,7 +293,7 @@ class _PreparedEdit(_PreparedChange):
     new_text: str = field(default="", init=False)  # the whole file, set by preview
 
     def _diff(self, before: bytes | None) -> str:
-        name = self.request.path
+        name = self.request.target
         if before is None:
             raise ToolError(f"{name} does not exist. To create it, use write_file.")
         text = _decode_text(before, name)
@@ -303,7 +303,7 @@ class _PreparedEdit(_PreparedChange):
         return _replacement_diff(name, text, self.new_text)
 
     def _apply(self, path: Path, before: bytes | None) -> ToolResult:
-        name = self.request.path
+        name = self.request.target
         _replace_file(path, name, self.new_text.encode())
         return ToolResult(f"Edited {name}.")
 

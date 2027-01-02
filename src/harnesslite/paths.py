@@ -26,6 +26,8 @@ WINDOWS_DEVICES = (
 )
 IGNORE_FILE = ".harnessignore"
 BRACKETS = re.compile(r"\[[!^]?\]?[^]]*\]")  # such as "[a-c]" or "[^a]"
+WORD_PARTS = re.compile("[=@:,]")  # what can join a path to other text
+GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=[/\\]|$)")
 
 PathStatus = Literal["ok", "outside", "hidden", "invalid"]
 
@@ -81,9 +83,7 @@ class ProjectPaths:
     def check(self, raw: str) -> PathCheck:
         written = self._root / raw
         # Resolving a network path contacts its host, so refuse other hosts first.
-        if written.drive.startswith("\\\\") and (
-            written.drive.casefold() != self._root.drive.casefold()
-        ):
+        if self._is_on_other_host(written):
             return PathCheck("outside", written)
         try:
             real = written.resolve()
@@ -98,6 +98,39 @@ class ProjectPaths:
         if self._is_hidden_here(written_parts, tidy_parts, real):
             return PathCheck("hidden", real)
         return PathCheck("ok", real, self._is_protected(real))
+
+    def _is_on_other_host(self, path: Path) -> bool:
+        is_network_path = path.drive.startswith("\\\\")
+        return is_network_path and path.drive.casefold() != self._root.drive.casefold()
+
+    def word_is_hidden(self, word: str, folder: str = "") -> bool:
+        """Whether a word of a command names a hidden file, in or outside the project.
+
+        The name can start from the project folder or from the given folder.
+        """
+        return any(self._is_hidden_part(part, folder) for part in _word_parts(word))
+
+    def _is_hidden_part(self, part: str, folder: str) -> bool:
+        name = os.path.expanduser(part)
+        names = {_windows_path(name), _windows_path(os.path.join(folder, name))}
+        hidden_names = [name for name in names if self._is_hidden_name(name)]
+        if " " in part:  # may be a sentence that only ends like a hidden name
+            return any(self._may_exist(name) for name in hidden_names)
+        return bool(hidden_names)
+
+    def _is_hidden_name(self, name: str) -> bool:
+        check = self.check(name)
+        if check.status == "ok":
+            return False
+        is_hidden = check.status == "hidden" or _is_hidden(Path(name).parts)
+        if check.status == "outside":
+            is_hidden = is_hidden or _is_hidden(check.real.parts)
+        return is_hidden
+
+    def _may_exist(self, name: str) -> bool:
+        path = self._root / name
+        # Looking up a network path would contact its host.
+        return self._is_on_other_host(path) or os.path.lexists(path)
 
     def spellings(self, raw: str) -> Spellings:
         """Find a relative path on disk, name by name and case-sensitively."""
@@ -168,6 +201,19 @@ class ProjectPaths:
             if (is_folder or not rule.folders_only) and glob_matches(rule.parts, names):
                 ignored = rule.hides
         return ignored
+
+
+def _word_parts(word: str) -> set[str]:
+    """Return the word and the names in it, as in "--file=.env" or "-f.env"."""
+    parts = {word, *WORD_PARTS.split(word)}
+    if re.match("-[A-Za-z]", word):
+        parts.add(word[2:])
+    return parts
+
+
+def _windows_path(name: str) -> str:
+    """On Windows, read a Git Bash path such as "/c/a.txt" as "C:/a.txt"."""
+    return GIT_BASH_DRIVE.sub(r"\1:/", name) if os.name == "nt" else name
 
 
 def _names_like(folder: Path, part: str) -> list[str]:

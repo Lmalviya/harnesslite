@@ -170,7 +170,7 @@ class _PreparedList(PreparedCall):
     max_entries: int
 
     async def run(self, preview: Preview | None) -> ToolResult:
-        name = self.request.path
+        name = self.request.target
         if not existing_path(self.paths, name).is_dir():
             raise ToolError(f"{name} is not a folder.")
         walker = Walker(self.paths)
@@ -454,7 +454,7 @@ class _PreparedSearch(PreparedCall):
         return matches
 
     async def _files(self, walker: Walker) -> AsyncIterator[Path]:
-        name = self.request.path
+        name = self.request.target
         real = existing_path(self.paths, name)
         if real.is_file():
             yield Path(name)

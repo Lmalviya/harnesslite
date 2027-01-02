@@ -130,7 +130,7 @@ Not in v0.1:
 - The agent cannot create or change `.harnessignore` with its file tools, because removing a line would reveal a file. An attempt returns "blocked by policy".
 - Directly accessing a hidden file or folder with a file tool returns "blocked by policy". harnesslite does not pretend that it does not exist. The user is also told that access was blocked.
 - A file is hidden if either the path used or the file it really leads to is hidden, so a link with a harmless name does not reveal it.
-- A bash command "visibly names" a hidden file when one of its shell words is a path that is hidden by the rule above. For a path outside the project, its filename and every folder in it are also compared with the built-in list. This is best effort; see Security risks.
+- A bash command "visibly names" a hidden file when one of its shell words is a path that is hidden by the rule above. For a path outside the project, its filename and every folder in it are also compared with the built-in list. The parts of a word around `=`, `@`, `:` and `,`, and the text after a one-letter option, are checked in the same way, so `--env-file=.env`, `HEAD:.env` and `-f.env` count too. After `cd`, names are also checked from the new folder. Text with spaces counts only if a file with that name exists. This is best effort; see Security risks.
 
 ### Command time limit
 
@@ -374,7 +374,7 @@ Unless marked otherwise, each criterion is checked automatically in CI with a fa
 ## Known limitations
 
 - **Slow failure on model timeouts:** a request that times out is retried. With the default limits, an unresponsive model can take over 20 minutes to fail.
-- **False blocks in commands:** `*.key` also matches the word `.key`, so a harmless command such as `jq .key data.json` is denied.
+- **False blocks in commands:** `*.key` also matches the word `.key`, so a harmless command such as `jq .key data.json` is denied. So is a command that only writes or mentions a hidden name as a separate word, such as `echo .env >> .gitignore`, a web address that ends in `/.env`, or a commit message of several lines that mentions `.env`.
 - **Python environments named `.env`:** these folders are hidden completely, because `.env` is on the built-in list.
 - **Very long lines:** `read_file` cannot return the rest of a single line over 50 KB, because it reads by line.
 - **Submodule settings in `.git`:** only a `config` file directly inside a `.git` folder is hidden. Submodule settings, such as `.git/modules/<name>/config`, can also contain access tokens and can be read without a prompt. A project can hide them with `.harnessignore`.

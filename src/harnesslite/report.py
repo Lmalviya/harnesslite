@@ -50,7 +50,7 @@ def _fact_lines(facts: Facts) -> list[str]:
 
 
 def _describe(denial: Denial) -> str:
-    action = f"{denial.tool} on {denial.path!r}"
+    action = f"{denial.tool} on {denial.target!r}"
     if denial.by == "user":
         return f"Denied by the user: {action}"
     return f"Denied by a rule: {action} ({denial.reason})"

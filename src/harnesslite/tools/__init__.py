@@ -2,6 +2,7 @@
 
 from harnesslite.paths import ProjectPaths
 from harnesslite.tools.base import PreparedCall, Tool, ToolError
+from harnesslite.tools.bash import Bash
 from harnesslite.tools.files import EditFile, ReadFile, WriteFile
 from harnesslite.tools.process import BASH_MISSING, find_bash
 from harnesslite.tools.search import FindFiles, ListDirectory, SearchText
@@ -25,4 +26,5 @@ def build_tools(paths: ProjectPaths, limits: Limits) -> list[Tool]:
         SearchText(paths, limits),
         WriteFile(paths),
         EditFile(paths),
+        Bash(limits),
     ]
