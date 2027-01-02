@@ -242,6 +242,7 @@ def test_ignore_file_is_read_once(root: Path) -> None:
         (["a/**"], ["a/b", "a/b/c"], ["b/a/c"]),
         (["?.md", "[!a].txt", "[^a].csv"], ["a.md", "b.txt", "b.csv"], ["a.txt"]),
         (["[a-c]1", "[]]"], ["b1", "]"], ["d1", "a]"]),
+        (["x[[^]", "[^[^]y"], ["x^", "x[", "ay"], ["x!", "^y", "[y"]),
     ],
 )
 def test_rules_work_like_git(

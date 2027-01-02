@@ -140,6 +140,21 @@ def test_literal_bracket(tmp_path: Path) -> None:
     assert find_files(tmp_path, "app/[[]id]/*.tsx") == ["app/[id]/page.tsx"]
 
 
+def test_caret_inside_brackets(tmp_path: Path) -> None:
+    add_file(tmp_path / "x^.txt")
+    add_file(tmp_path / "x!.txt")
+    assert find_files(tmp_path, "x[[^].txt") == ["x^.txt"]
+
+
+def test_link_that_leads_nowhere_is_not_a_file(tmp_path: Path) -> None:
+    """C23"""
+    add_file(tmp_path / "a.py")
+    (tmp_path / "gone").mkdir()
+    link_folder(tmp_path / "dangling.py", tmp_path / "gone")
+    (tmp_path / "gone").rmdir()
+    assert find_files(tmp_path, "*.py") == ["a.py"]
+
+
 @pytest.mark.parametrize("name", sorted(SKIPPED_FOLDERS))
 def test_skipped_folder(tmp_path: Path, name: str) -> None:
     """C26, C27"""
@@ -190,6 +205,34 @@ def test_folders_that_cannot_be_opened(
     result, _ = call_find_files(tmp_path, "locked/*.txt")
     assert result.is_error
     assert "locked cannot be read: Permission denied" in result.text
+
+
+@pytest.mark.parametrize(
+    ("count", "last_note"),
+    [
+        (10, "[d9/ could not be opened.]"),
+        (12, "[Other folders that could not be opened: 2]"),
+    ],
+)
+def test_notes_about_unreadable_folders_are_limited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int, last_note: str
+) -> None:
+    add_file(tmp_path / "a.py")
+    for number in range(count):
+        (tmp_path / f"d{number:x}").mkdir()
+    listdir = os.listdir
+
+    def guarded(path: Path) -> list[str]:
+        if Path(path).parent == tmp_path.resolve():
+            raise PermissionError(13, "Permission denied")
+        return listdir(path)
+
+    monkeypatch.setattr(os, "listdir", guarded)
+    lines = find_files(tmp_path, "*.py")
+    named = [f"[d{number}/ could not be opened.]" for number in range(10)]
+    assert lines[:11] == ["a.py", *named]
+    assert len(lines) == min(count, 11) + 1
+    assert lines[-1] == last_note
 
 
 @pytest.mark.parametrize("count", [200, 201])

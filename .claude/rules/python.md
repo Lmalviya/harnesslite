@@ -71,6 +71,7 @@ Other common cases:
 
 - Type hints everywhere. Use `Any` only for JSON from outside.
 - Data passed between modules is a frozen dataclass in `types.py`. Pydantic stays inside `tools` and `config`.
+- Everything in a tool result has a limit, including its notes.
 
 ## Errors
 
