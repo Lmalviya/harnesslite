@@ -83,7 +83,7 @@ def check_start_dir(cwd: Path, home: Path) -> str | None      # reason to refuse
 class ProjectPaths:
     def check(self, raw: str) -> PathCheck                    # status, real path, whether it is protected
     def spellings(self, raw: str) -> Spellings                # paths on disk that differ only in accent form
-    def word_is_hidden(self, word: str) -> bool               # for the bash check
+    def word_is_hidden(self, word: str, folder: str) -> bool  # for the bash check
 
 # provider
 class Provider(Protocol):
@@ -268,6 +268,7 @@ The Windows process method was tried with Git Bash on Python 3.11 and 3.13: endi
 
 - **Silent context truncation:** some local servers, including Ollama in some configurations, may shorten a long conversation instead of rejecting it. harnesslite cannot then show the context message. C81 covers only rejection, so the user documentation should mention this.
 - **Hard links:** a hard link to a hidden file has no target to resolve, so it is not recognized as hidden.
+- **Hidden names that the bash check misses:** it follows only a plain `cd`, one after another. It does not follow `pushd`, `git -C docs`, or the return to the earlier folder after `(cd docs)`. It also does not read variables other than `$PWD` and `$HOME`, or codes such as `$'\x2eenv'`.
 - **Accents in a folder that cannot be listed:** `find_files` can only look up names in it, fully composed first and then fully decomposed. It uses the first that exists, so it misses a second folder that differs only in accent form, and a name that mixes both forms. Every folder it does search is still checked.
 - **Answers typed early:** a full `yes` and Enter typed before a prompt appears still answers it.
 - **Huge files without line breaks:** `search_text` reads line by line, so it loads such a file into memory whole.

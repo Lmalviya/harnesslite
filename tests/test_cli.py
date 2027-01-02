@@ -508,6 +508,22 @@ def test_report_lists_denied_changes(
     assert NOTHING_DONE not in output.err
 
 
+def test_report_lists_a_blocked_command(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C53, and the command of C85"""
+    call = ToolCall("1", "bash", json.dumps({"command": "cat .env"}))
+    provider = FakeProvider([call], "It was blocked.")
+    assert run(ARGS, {}, lambda config: provider, say_yes) == 0
+    assert provider.requests[1][-1].text == "blocked by policy"
+    output = capsys.readouterr()
+    assert output.err == "Blocked bash on 'cat .env': blocked by policy\n"
+    assert (
+        "  Files changed: none\n"
+        "  Denied by a rule: bash on 'cat .env' (blocked by policy)\n"
+    ) in output.out
+
+
 def test_failed_change_is_not_a_fact(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
