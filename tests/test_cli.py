@@ -162,6 +162,28 @@ def test_lists_folders_without_a_prompt(
     assert capsys.readouterr().err.count("Blocked list_directory") == 2
 
 
+def test_ignored_file_is_blocked(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C50"""
+    (project / ".harnessignore").write_text("private.txt")
+    (project / "private.txt").write_text("hunter2")
+    provider = FakeProvider([read("private.txt")], "It was blocked.")
+    assert run(ARGS, {}, lambda config: provider) == 0
+    assert provider.requests[1][-1].text == "blocked by policy"
+    assert "Blocked read_file on 'private.txt'" in capsys.readouterr().err
+
+
+def test_bad_ignore_file_stops_the_start(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / ".harnessignore").write_text("docs\\private.txt")
+    provider = FakeProvider("Hi")
+    assert run(ARGS, {}, lambda config: provider) == 1
+    assert not provider.requests
+    assert "Error: .harnessignore line 1: backslashes" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(("flags", "turns"), [([], 50), (["--max-turns", "3"], 3)])
 def test_turn_limit(
     flags: list[str], turns: int, project: Path, capsys: pytest.CaptureFixture[str]

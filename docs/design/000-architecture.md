@@ -22,10 +22,9 @@ Two rules carry most of the safety:
 | Python 3.11 or later | First version with `tomllib`, `asyncio.Runner` and `asyncio.timeout` |
 | `httpx` | Async HTTP with control over timeouts, retries and error handling |
 | `prompt_toolkit` | Prompts that can be withdrawn while waiting, on all platforms; line editing for chat |
-| `pathspec` | `.gitignore`-style matching for `.harnessignore`, which is easy to get subtly wrong by hand |
 | `pydantic` | One model per tool gives both its schema and its validation; also validates the config |
 
-The standard library covers the rest: `argparse`, `tomllib`, `difflib`, `re`, `shlex` and `ctypes`.
+The standard library covers the rest: `argparse`, `tomllib`, `difflib`, `fnmatch`, `re`, `shlex` and `ctypes`.
 
 Development only:
 
@@ -248,6 +247,7 @@ The Windows process method was tried with Git Bash on Python 3.13: ending the jo
 | Threads instead of asyncio | Withdrawing prompts and cancelling requests would need hand-written code, and blocking reads on Windows respond slowly to Ctrl+C |
 | `openai` SDK | Heavier, has its own retry behavior, and other servers can return shapes it does not expect |
 | `input()` for prompts | Cannot be withdrawn cleanly |
+| `pathspec` for `.harnessignore` | An earlier `!` rule could cancel a later one and reveal a hidden folder. `paths` has a small matcher instead, tested with results taken from git. |
 | `rich` | A second UI dependency whose markup must be kept away from untrusted text |
 
 ## Known risks

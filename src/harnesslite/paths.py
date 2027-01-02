@@ -1,6 +1,7 @@
 """Decides where a path really leads and whether the agent may use it."""
 
 import os
+import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,6 +24,18 @@ WINDOWS_DEVICES = (
     *("con", "prn", "aux", "nul", "conin$", "conout$"),
     *("com[0-9¹²³]", "lpt[0-9¹²³]"),
 )
+IGNORE_FILE = ".harnessignore"
+
+
+class IgnoreFileError(Exception):
+    """.harnessignore cannot be used, so its files would not be hidden."""
+
+
+@dataclass(frozen=True)
+class IgnoreRule:
+    parts: tuple[str, ...]  # patterns for one name each, or "**" for any folders
+    folders_only: bool
+    hides: bool  # False for a rule that starts with "!"
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,8 @@ def check_start_dir(cwd: Path, home: Path) -> str | None:
 class ProjectPaths:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
+        # Read only once, so that a later change cannot reveal files.
+        self._ignore_rules = _parse_rules(_read_ignore_file(self._root / IGNORE_FILE))
 
     def check(self, raw: str) -> PathCheck:
         written = self._root / raw
@@ -56,17 +71,23 @@ class ProjectPaths:
         try:
             real = written.resolve()
             written_parts = self._parts_below_root(written)
+            tidy_parts = self._parts_below_root(Path(os.path.normpath(written)))
         except (OSError, ValueError, RuntimeError):  # such as a NUL or a link loop
             return PathCheck("invalid", written)
         if os.name == "nt" and any(_is_windows_special(p) for p in written_parts):
             return PathCheck("invalid", real)
         if not real.is_relative_to(self._root):
             return PathCheck("outside", real)
-        if _is_hidden(written_parts) or _is_hidden(real.relative_to(self._root).parts):
+        real_parts = real.relative_to(self._root).parts
+        if _is_hidden(written_parts) or _is_hidden(real_parts):
+            return PathCheck("hidden", real)
+        is_folder = os.path.isdir(real)
+        # A set, because both are usually the same path.
+        if any(self._is_ignored(p, is_folder) for p in {tidy_parts, real_parts}):
             return PathCheck("hidden", real)
         return PathCheck("ok", real)
 
-    def _parts_below_root(self, path: Path) -> Sequence[str]:
+    def _parts_below_root(self, path: Path) -> tuple[str, ...]:
         # Folders above the project do not count, even if their names are hidden.
         if path.is_relative_to(self._root):  # saves resolving every folder above
             return path.relative_to(self._root).parts
@@ -75,6 +96,121 @@ class ProjectPaths:
             if parent.resolve() == self._root:
                 return path.relative_to(parent).parts
         return path.relative_to(path.anchor).parts
+
+    def _is_ignored(self, parts: Sequence[str], is_folder: bool) -> bool:
+        """Whether .harnessignore hides the path or any folder it is in."""
+        names = [_lower(part) for part in parts]
+        # Every folder is decided on its own, because a "!" rule must not reveal a
+        # file inside a hidden folder.
+        return any(
+            self._is_ignored_itself(names[:depth], is_folder or depth < len(names))
+            for depth in range(1, len(names) + 1)
+        )
+
+    def _is_ignored_itself(self, names: Sequence[str], is_folder: bool) -> bool:
+        ignored = False
+        for rule in self._ignore_rules:  # the last rule that matches decides
+            if (is_folder or not rule.folders_only) and _rule_matches(rule, names):
+                ignored = rule.hides
+        return ignored
+
+
+def _read_ignore_file(file: Path) -> str:
+    try:
+        if _is_missing(file):
+            return ""
+        text = file.read_text(encoding="utf-8-sig")
+    except OSError as error:
+        raise IgnoreFileError(
+            f"{IGNORE_FILE} cannot be read: {error.strerror}"
+        ) from None
+    except UnicodeError:
+        raise IgnoreFileError(f"{IGNORE_FILE} is not a UTF-8 text file.") from None
+    if "\0" in text:  # such as UTF-16 without a byte order mark
+        raise IgnoreFileError(f"{IGNORE_FILE} is not a UTF-8 text file.")
+    return text
+
+
+def _is_missing(file: Path) -> bool:
+    try:
+        file.lstat()  # a link that leads nowhere is not missing
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _parse_rules(text: str) -> list[IgnoreRule]:
+    rules = []
+    # splitlines() would also split at characters that a file name can contain.
+    for number, line in enumerate(text.split("\n"), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        try:
+            rules.append(_parse_rule(line.rstrip()))
+        except ValueError as error:
+            raise IgnoreFileError(f"{IGNORE_FILE} line {number}: {error}") from None
+    return rules
+
+
+def _parse_rule(line: str) -> IgnoreRule:
+    """Read one rule. Refuse any that would not hide what its author expects."""
+    text = line.removeprefix("!")
+    if "\\" in text:
+        raise ValueError('backslashes are not supported. Use "/" between folders.')
+    if text[:1].isspace():
+        raise ValueError("remove the space before the rule.")
+    if re.search(r"\s#", text):
+        raise ValueError("put the comment on its own line.")
+    if "***" in text:
+        raise ValueError('"***" is not supported. Use "*" or "**".')
+
+    path = text.removesuffix("/")
+    parts = path.removeprefix("/").split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError('write the path from the project folder, without "." or "..".')
+    for part in parts:
+        _check_brackets(part)
+    if "/" not in path:
+        parts.insert(0, "**")  # a single name matches in every folder
+    if parts[-1] == "**":
+        parts.append("*")  # everything inside, but not the folder itself
+    return IgnoreRule(
+        # fnmatch knows only "!" for "none of these characters".
+        parts=tuple(_lower(part).replace("[^", "[!") for part in parts),
+        folders_only=text.endswith("/"),
+        hides=not line.startswith("!"),
+    )
+
+
+def _check_brackets(part: str) -> None:
+    """Refuse brackets that fnmatch would read differently or never match."""
+    if "[:" in part:
+        raise ValueError('character classes such as "[:digit:]" are not supported.')
+    brackets = re.compile(r"\[[!^]?\]?[^]]*\]")
+    if "[" in brackets.sub("", part):
+        raise ValueError('"[" has no matching "]".')
+    for group in brackets.findall(part):
+        for first, last in re.findall("(.)-(.)", group[1:-1]):
+            # Rules are compared in lower case, which changes a range like A-z.
+            if first > last or first.isupper() != last.isupper():
+                raise ValueError(f'the range "{first}-{last}" is not supported.')
+
+
+def _rule_matches(rule: IgnoreRule, names: Sequence[str]) -> bool:
+    """Whether the rule matches this exact path, not only a folder above it."""
+    reached = {0}  # how many names the parts so far can cover
+    for part in rule.parts:
+        if not reached:
+            return False
+        if part == "**":
+            reached = set(range(min(reached), len(names) + 1))
+        else:
+            reached = {
+                count + 1
+                for count in reached
+                if count < len(names) and fnmatchcase(names[count], part)
+            }
+    return len(names) in reached
 
 
 def _is_hidden(parts: Sequence[str]) -> bool:
@@ -93,6 +229,12 @@ def _normalize(name: str) -> str:
     # Windows ignores dots and spaces at the end of a name.
     folded = unicodedata.normalize("NFC", name).casefold()
     return unicodedata.normalize("NFC", folded).rstrip(". ")
+
+
+def _lower(text: str) -> str:
+    # Unlike casefold(), this keeps "ß" one character, so that "?" can match it.
+    lowered = unicodedata.normalize("NFC", text).lower()
+    return unicodedata.normalize("NFC", lowered)
 
 
 def _matches(name: str, patterns: Sequence[str]) -> bool:
