@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
-from helpers import link_folder
+from helpers import add_file, link_folder
 
 from harnesslite.paths import PathCheck, ProjectPaths
 from harnesslite.permissions import Permissions
@@ -16,11 +16,6 @@ def list_directory(root: Path, path: str = ".", depth: int | None = None) -> lis
     tool = ListDirectory(ProjectPaths(root), Limits())
     result = asyncio.run(tool.validate({"path": path, "depth": depth}).run())
     return result.text.splitlines()
-
-
-def add_file(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("text")
 
 
 def test_depth(tmp_path: Path) -> None:
@@ -74,6 +69,7 @@ def test_entry_limit(tmp_path: Path, count: int) -> None:
         assert len(notes) == 1
         assert "Truncated" in notes[0]
         assert "list a subfolder" in notes[0]
+        assert "find_files" in notes[0]
 
 
 def test_hidden_items_are_counted_but_not_named(tmp_path: Path) -> None:

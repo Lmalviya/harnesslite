@@ -2,14 +2,18 @@
 
 import asyncio
 import os
+import re
+import sys
+import unicodedata
 from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 
 from pydantic import Field
 
-from harnesslite.paths import ProjectPaths
+from harnesslite.paths import ProjectPaths, glob_matches, parse_glob
 from harnesslite.tools.base import (
     Arguments,
     OptionalCount,
@@ -96,6 +100,34 @@ def _path_text(path: Path, is_folder: bool) -> str:
     return text if text.isprintable() else repr(text)
 
 
+async def _first_lines(
+    entries: AsyncIterator[Entry], limit: int
+) -> tuple[list[str], bool]:
+    """Return the entries as text, up to the limit, and whether there are more."""
+    lines: list[str] = []
+    async for entry in entries:
+        if len(lines) == limit:
+            return lines, True
+        lines.append(_path_text(entry.path, entry.is_folder))
+    return lines, False
+
+
+def _format(lines: list[str], truncation_note: str | None, walker: Walker) -> str:
+    """Join the lines and say what they leave out."""
+    notes = []
+    if not lines:
+        notes.append("[Nothing was found.]")
+    if truncation_note:
+        notes.append(truncation_note)
+    if walker.hidden:
+        notes.append(f"[Hidden items omitted: {walker.hidden}]")
+    notes.extend(
+        f"[{_path_text(folder, is_folder=True)} could not be opened.]"
+        for folder in walker.unreadable
+    )
+    return "\n".join(lines + notes)
+
+
 class ListDirectoryArguments(Arguments):
     path: str = Field(
         description='Folder path, relative to the project folder. "." is the project'
@@ -135,34 +167,139 @@ class _PreparedList:
         if not existing_path(self.paths, name).is_dir():
             raise ToolError(f"{name} is not a folder.")
         walker = Walker(self.paths)
-        lines: list[str] = []
-        truncated = False
+        entries = walker.walk(Path(name), self.depth)
         try:
-            async for entry in walker.walk(Path(name), self.depth):
-                if len(lines) == self.max_entries:
-                    truncated = True
-                    break
-                lines.append(_path_text(entry.path, entry.is_folder))
+            lines, truncated = await _first_lines(entries, self.max_entries)
         except OSError as error:
             raise ToolError(f"{name} cannot be read: {error.strerror}") from None
+        note = self._truncation_note() if truncated else None
+        return ToolResult(_format(lines, note, walker))
 
-        if not lines:
-            lines.append("[Nothing was found.]")
-        lines += self._notes(walker, truncated)
-        return ToolResult("\n".join(lines))
-
-    def _notes(self, walker: Walker, truncated: bool) -> list[str]:
-        """Say what the list leaves out."""
-        notes = []
-        if truncated:
-            notes.append(
-                f"[Truncated: only the first {self.max_entries} entries are shown. "
-                "To see more, list a subfolder or use a smaller depth.]"
-            )
-        if walker.hidden:
-            notes.append(f"[Hidden items omitted: {walker.hidden}]")
-        notes.extend(
-            f"[{_path_text(folder, is_folder=True)} could not be opened.]"
-            for folder in walker.unreadable
+    def _truncation_note(self) -> str:
+        return (
+            f"[Truncated: only the first {self.max_entries} entries are shown. "
+            "To see more, list a subfolder, use a smaller depth or call find_files.]"
         )
-        return notes
+
+
+class FindFilesArguments(Arguments):
+    pattern: str = Field(
+        description='Such as "*.py" for any folder, or "docs/**/*.md" for one folder. '
+        'To match "[" itself, write "[[]"'
+    )
+
+
+class FindFiles:
+    def __init__(self, paths: ProjectPaths, limits: Limits) -> None:
+        self._paths = paths
+        self._limits = limits
+        self.spec = ToolSpec(
+            "find_files",
+            "Find files in the project by a case-sensitive glob pattern, "
+            "relative to the project folder.",
+            FindFilesArguments.model_json_schema(),
+        )
+
+    def validate(self, args: object) -> PreparedCall:
+        parts = _parse_pattern(FindFilesArguments.parse(args).pattern)
+        fixed = tuple(takewhile(_has_no_wildcard, parts))
+        request = ToolRequest(self.spec.name, "/".join(fixed) or ".")
+        # Without wildcards, the last part is the file itself.
+        folders = fixed[: len(parts) - 1]
+        return _PreparedFind(
+            request, parts, folders, self._paths, self._limits.find_results
+        )
+
+
+def _parse_pattern(pattern: str) -> tuple[str, ...]:
+    try:
+        _check_pattern(pattern)
+        return parse_glob(_compose(pattern))
+    except ValueError as error:
+        raise ToolError(f"pattern: {error}") from None
+
+
+def _check_pattern(pattern: str) -> None:
+    """Refuse what only .harnessignore accepts, or what can never match a file."""
+    if not pattern.strip():
+        raise ValueError('it is empty. Use "**" to find every file.')
+    if re.match(r"/|[A-Za-z]:[/\\]", pattern):
+        raise ValueError(
+            "absolute paths are not supported. Write the path from the project folder, "
+            'such as "src/*.py".'
+        )
+    if pattern.endswith("/"):
+        raise ValueError('only files are returned. Add "*" after the last "/".')
+
+
+def _has_no_wildcard(part: str) -> bool:
+    return not any(char in part for char in "*?[")
+
+
+def _compose(text: str) -> str:
+    # The same accented letter can be stored as one character or as two.
+    return unicodedata.normalize("NFC", text)
+
+
+@dataclass
+class _PreparedFind:
+    request: ToolRequest
+    parts: tuple[str, ...]
+    folders: tuple[str, ...]  # the parts that lead to where the search starts
+    paths: ProjectPaths
+    max_files: int
+
+    async def run(self) -> ToolResult:
+        walker = Walker(self.paths)
+        try:
+            lines, truncated = await _first_lines(
+                self._matching_files(walker), self.max_files
+            )
+        except OSError as error:
+            name = "/".join(self.folders) or "."
+            raise ToolError(f"{name} cannot be read: {error.strerror}") from None
+        note = self._truncation_note() if truncated else None
+        return ToolResult(_format(lines, note, walker))
+
+    async def _matching_files(self, walker: Walker) -> AsyncIterator[Entry]:
+        start = self._start_folder()
+        if start is None:
+            return
+        depth = len(self.parts) - len(self.folders)
+        if "**" in self.parts:
+            depth = sys.maxsize
+        async for entry in walker.walk(start, depth):
+            names = [_compose(name) for name in entry.path.parts]
+            if not entry.is_folder and glob_matches(self.parts, names):
+                yield entry
+
+    def _start_folder(self) -> Path | None:
+        """Return the folder as it is named on disk, or None if there is none.
+
+        Windows and macOS would also open it under a name in another case.
+        """
+        folder = Path()
+        for part in self.folders:
+            names = self._names_in(folder)
+            name = next((name for name in names if _compose(name) == part), None)
+            if name is None:
+                return None
+            folder /= name
+        return folder if self._real_folder(folder) else None
+
+    def _names_in(self, folder: Path) -> list[str]:
+        real = self._real_folder(folder)
+        return os.listdir(real) if real else []
+
+    def _real_folder(self, folder: Path) -> Path | None:
+        # Checked again, because it may have been replaced by a link.
+        check = self.paths.check(str(folder))
+        is_folder = check.status == "ok" and os.path.isdir(check.real)
+        return check.real if is_folder else None
+
+    def _truncation_note(self) -> str:
+        return (
+            f"[Truncated: only the first {self.max_files} files are shown. "
+            "To see the others, use a narrower pattern, such as one that starts with "
+            "a folder.]"
+        )

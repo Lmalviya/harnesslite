@@ -11,3 +11,8 @@ def link_folder(path: Path, target: Path) -> None:
         _winapi.CreateJunction(str(target), str(path))
     else:
         path.symlink_to(target)
+
+
+def add_file(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("text")

@@ -4,7 +4,7 @@ from harnesslite.paths import ProjectPaths
 from harnesslite.types import Decision, ToolRequest
 
 # Kept apart from the tools, so that a new tool is denied until it is added here.
-READ_TOOLS = frozenset({"read_file", "list_directory"})
+READ_TOOLS = frozenset({"read_file", "list_directory", "find_files"})
 
 DENIALS = {
     "hidden": "blocked by policy",
